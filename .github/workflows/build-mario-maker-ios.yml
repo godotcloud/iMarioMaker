@@ -1,0 +1,3040 @@
+name: Build Mario Maker iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - '.github/workflows/build-mario-maker-ios.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Project Structure & App Icon
+        run: |
+          mkdir -p Sources Resources Assets.xcassets/AppIcon.appiconset
+
+          cat << 'PYEOF' > generate_icon.py
+          import struct, zlib, math
+
+          W, H = 1024, 1024
+          # 16x16 pixel-art Question Block + Mario Cap inspired icon
+          grid = [
+              "BBBBBBBBBBBBBBBB",
+              "BYYYYYYYYYYYYYYB",
+              "BYOYYYYYYYYYYOYB",
+              "BYYWWWWWWYYYYYYB",
+              "BYYWWYYWWYYYYYYB",
+              "BYYWWYYWWYYYYYYB",
+              "BYYYYYYWWYYYYYYB",
+              "BYYYYYWWYYYYYYYB",
+              "BYYYYWWYYYYYYYYB",
+              "BYYYYWWYYYYYYYYB",
+              "BYYYYYYYYYYYYYYB",
+              "BYYYYWWYYYYYYYYB",
+              "BYYYYWWYYYYYYYYB",
+              "BYOYYYYYYYYYYOYB",
+              "BYYYYYYYYYYYYYYB",
+              "BBBBBBBBBBBBBBBB",
+          ]
+          palette = {
+              'B': (62, 34, 14),
+              'Y': (250, 192, 34),
+              'O': (184, 106, 20),
+              'W': (255, 252, 240),
+          }
+
+          rows = []
+          cell = W // 16
+          for y in range(H):
+              gy = min(15, y // cell)
+              ly = y % cell
+              row = bytearray([0])
+              for x in range(W):
+                  gx = min(15, x // cell)
+                  lx = x % cell
+                  r, g, b = palette[grid[gy][gx]]
+                  # Subtle bevel shading inside each pixel block
+                  if grid[gy][gx] == 'Y':
+                      if gy == 1 or gx == 1:
+                          r = min(255, r + 18)
+                          g = min(255, g + 18)
+                          b = min(255, b + 15)
+                      elif gy == 14 or gx == 14:
+                          r = max(0, r - 35)
+                          g = max(0, g - 35)
+                          b = max(0, b - 20)
+                  elif grid[gy][gx] == 'W':
+                      # Add subtle drop shadow on right/bottom edge of '?'
+                      if lx >= cell - 6 or ly >= cell - 6:
+                          r, g, b = (210, 150, 35)
+                  row.extend((r, g, b))
+              rows.append(bytes(row))
+
+          raw = b"".join(rows)
+          def chunk(tag, data):
+              return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+
+          ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+          with open("Assets.xcassets/AppIcon.appiconset/AppIcon.png", "wb") as f:
+              f.write(png)
+          print("Generated 1024x1024 AppIcon.png")
+          PYEOF
+
+          python3 generate_icon.py
+
+          cat << 'EOF' > Assets.xcassets/Contents.json
+          {
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+
+          cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images" : [
+              {
+                "filename" : "AppIcon.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
+            ],
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+
+      - name: Generate LaunchScreen.storyboard and project.yml
+        run: |
+          cat << 'EOF' > Resources/LaunchScreen.storyboard
+          <?xml version="1.0" encoding="UTF-8"?>
+          <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="22505" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
+              <device id="retina6_12" orientation="landscape" appearance="light"/>
+              <dependencies>
+                  <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="22504"/>
+                  <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+                  <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+              </dependencies>
+              <scenes>
+                  <scene sceneID="EHf-IW-A2E">
+                      <objects>
+                          <viewController id="01J-lp-oVM" sceneMemberID="viewController">
+                              <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
+                                  <rect key="frame" x="0.0" y="0.0" width="852" height="393"/>
+                                  <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                                  <subviews>
+                                      <label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="马里奥制造" textAlignment="center" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="TitleLabel">
+                                          <rect key="frame" x="326" y="176" width="200" height="41"/>
+                                          <fontDescription key="fontDescription" type="system" weight="heavy" pointSize="34"/>
+                                          <color key="textColor" red="1" green="0.98" blue="0.92" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                                          <nil key="highlightedColor"/>
+                                      </label>
+                                  </subviews>
+                                  <viewLayoutGuide key="safeArea" id="6Tk-OE-BBY"/>
+                                  <color key="backgroundColor" red="0.36" green="0.58" blue="0.98" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                                  <constraints>
+                                      <constraint firstItem="TitleLabel" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="cx1"/>
+                                      <constraint firstItem="TitleLabel" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="cy1"/>
+                                  </constraints>
+                              </view>
+                          </viewController>
+                          <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
+                      </objects>
+                      <point key="canvasLocation" x="53" y="375"/>
+                  </scene>
+              </scenes>
+          </document>
+          EOF
+
+          cat << 'EOF' > project.yml
+          name: MarioMaker
+          options:
+            bundleIdPrefix: com.mariomaker
+            deploymentTarget:
+              iOS: "16.0"
+          settings:
+            base:
+              SWIFT_VERSION: "5.0"
+              CODE_SIGN_STYLE: Manual
+              CODE_SIGNING_REQUIRED: NO
+              CODE_SIGNING_ALLOWED: NO
+              CODE_SIGN_IDENTITY: ""
+              DEVELOPMENT_TEAM: ""
+              TARGETED_DEVICE_FAMILY: "1,2"
+          targets:
+            MarioMaker:
+              type: application
+              platform: iOS
+              sources:
+                - path: Sources
+                - path: Resources
+                - path: Assets.xcassets
+              info:
+                path: Sources/Info.plist
+                properties:
+                  CFBundleDisplayName: "马里奥制造"
+                  CFBundleShortVersionString: "1.0.0"
+                  CFBundleVersion: "1"
+                  UILaunchStoryboardName: LaunchScreen
+                  UILaunchScreen: {}
+                  UIRequiresFullScreen: true
+                  UIStatusBarHidden: true
+                  UIViewControllerBasedStatusBarAppearance: false
+                  UIApplicationSupportsIndirectInputEvents: true
+                  UISupportedInterfaceOrientations:
+                    - UIInterfaceOrientationLandscapeLeft
+                    - UIInterfaceOrientationLandscapeRight
+                  UISupportedInterfaceOrientations~ipad:
+                    - UIInterfaceOrientationLandscapeLeft
+                    - UIInterfaceOrientationLandscapeRight
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.mariomaker.ios
+                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+          EOF
+
+      - name: Generate Swift Sources - Models & Built-in Levels
+        run: |
+          cat << 'EOF' > Sources/Models.swift
+          import Foundation
+          import Combine
+
+          enum TileType: Int, Codable, CaseIterable, Identifiable {
+              case empty = 0
+              case ground = 1
+              case brick = 2
+              case questionCoin = 3
+              case questionMushroom = 4
+              case hardBlock = 5
+              case pipe = 6
+              case coin = 7
+              case spike = 8
+              case spring = 9
+              case movingPlatform = 10
+              case goomba = 11
+              case koopa = 12
+              case playerStart = 13
+              case goalFlag = 14
+
+              var id: Int { rawValue }
+
+              var displayName: String {
+                  switch self {
+                  case .empty: return "空白"
+                  case .ground: return "地面"
+                  case .brick: return "砖块"
+                  case .questionCoin: return "金币箱"
+                  case .questionMushroom: return "蘑菇箱"
+                  case .hardBlock: return "石块"
+                  case .pipe: return "水管"
+                  case .coin: return "金币"
+                  case .spike: return "尖刺"
+                  case .spring: return "弹簧"
+                  case .movingPlatform: return "移动板"
+                  case .goomba: return "板栗仔"
+                  case .koopa: return "乌龟"
+                  case .playerStart: return "起点"
+                  case .goalFlag: return "旗杆"
+                  }
+              }
+
+              var isSolid: Bool {
+                  switch self {
+                  case .ground, .brick, .questionCoin, .questionMushroom, .hardBlock, .pipe, .spring:
+                      return true
+                  default:
+                      return false
+                  }
+              }
+
+              static var paletteItems: [TileType] {
+                  [
+                      .ground, .brick, .questionCoin, .questionMushroom,
+                      .hardBlock, .pipe, .coin, .spring,
+                      .movingPlatform, .spike, .goomba, .koopa,
+                      .playerStart, .goalFlag
+                  ]
+              }
+          }
+
+          enum LevelTheme: String, Codable, CaseIterable, Identifiable {
+              case overworld
+              case underground
+              case castle
+
+              var id: String { rawValue }
+
+              var displayName: String {
+                  switch self {
+                  case .overworld: return "草原"
+                  case .underground: return "地下"
+                  case .castle: return "城堡"
+                  }
+              }
+          }
+
+          enum AppMode {
+              case edit
+              case play
+          }
+
+          enum EditTool: String, CaseIterable, Identifiable {
+              case draw
+              case erase
+              case pan
+
+              var id: String { rawValue }
+
+              var title: String {
+                  switch self {
+                  case .draw: return "画笔"
+                  case .erase: return "橡皮"
+                  case .pan: return "平移"
+                  }
+              }
+
+              var icon: String {
+                  switch self {
+                  case .draw: return "paintbrush.fill"
+                  case .erase: return "eraser.fill"
+                  case .pan: return "hand.draw.fill"
+                  }
+              }
+          }
+
+          enum PlayState: Equatable {
+              case playing
+              case won
+              case dead
+          }
+
+          struct LevelData: Codable, Identifiable, Equatable {
+              var id: UUID
+              var name: String
+              var width: Int
+              var height: Int
+              var theme: LevelTheme
+              var tiles: [Int]
+
+              init(id: UUID = UUID(), name: String, width: Int = 80, height: Int = 14, theme: LevelTheme = .overworld, tiles: [Int]? = nil) {
+                  self.id = id
+                  self.name = name
+                  self.width = width
+                  self.height = height
+                  self.theme = theme
+                  if let tiles = tiles, tiles.count == width * height {
+                      self.tiles = tiles
+                  } else {
+                      self.tiles = Array(repeating: TileType.empty.rawValue, count: width * height)
+                  }
+              }
+
+              func tile(at x: Int, y: Int) -> TileType {
+                  guard x >= 0, x < width, y >= 0, y < height else { return .empty }
+                  return TileType(rawValue: tiles[y * width + x]) ?? .empty
+              }
+
+              mutating func setTile(_ type: TileType, at x: Int, y: Int) {
+                  guard x >= 0, x < width, y >= 0, y < height else { return }
+                  if type == .playerStart || type == .goalFlag {
+                      for idx in tiles.indices where tiles[idx] == type.rawValue {
+                          tiles[idx] = TileType.empty.rawValue
+                      }
+                  }
+                  tiles[y * width + x] = type.rawValue
+              }
+
+              func encodeToShareCode() -> String? {
+                  let encoder = JSONEncoder()
+                  guard let data = try? encoder.encode(self) else { return nil }
+                  return "MM1:" + data.base64EncodedString()
+              }
+
+              static func decodeFromShareCode(_ code: String) -> LevelData? {
+                  let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+                  let payload = trimmed.hasPrefix("MM1:") ? String(trimmed.dropFirst(4)) : trimmed
+                  guard let data = Data(base64Encoded: payload),
+                        let decoded = try? JSONDecoder().decode(LevelData.self, from: data),
+                        decoded.width > 10, decoded.height > 6,
+                        decoded.tiles.count == decoded.width * decoded.height else {
+                      return nil
+                  }
+                  return decoded
+              }
+          }
+
+          enum BuiltInLevels {
+              static func blank(name: String = "我的新关卡", theme: LevelTheme = .overworld) -> LevelData {
+                  var level = LevelData(name: name, width: 80, height: 14, theme: theme)
+                  for x in 0..<80 {
+                      level.setTile(.ground, at: x, y: 0)
+                      level.setTile(.ground, at: x, y: 1)
+                  }
+                  level.setTile(.playerStart, at: 3, y: 2)
+                  level.setTile(.goalFlag, at: 74, y: 2)
+                  return level
+              }
+
+              static func level1Overworld() -> LevelData {
+                  var l = LevelData(name: "1-1 蘑菇草原", width: 80, height: 14, theme: .overworld)
+                  for x in 0..<80 {
+                      if (x >= 28 && x <= 30) || (x >= 52 && x <= 54) { continue }
+                      l.setTile(.ground, at: x, y: 0)
+                      l.setTile(.ground, at: x, y: 1)
+                  }
+                  l.setTile(.playerStart, at: 3, y: 2)
+
+                  // Classic opening question blocks & bricks
+                  l.setTile(.questionCoin, at: 9, y: 5)
+                  l.setTile(.brick, at: 12, y: 5)
+                  l.setTile(.questionMushroom, at: 13, y: 5)
+                  l.setTile(.brick, at: 14, y: 5)
+                  l.setTile(.questionCoin, at: 15, y: 5)
+                  l.setTile(.brick, at: 16, y: 5)
+                  l.setTile(.questionCoin, at: 14, y: 9)
+
+                  // First enemies
+                  l.setTile(.goomba, at: 15, y: 2)
+                  l.setTile(.goomba, at: 21, y: 2)
+
+                  // Pipes
+                  l.setTile(.pipe, at: 19, y: 2)
+                  l.setTile(.pipe, at: 19, y: 3)
+                  l.setTile(.pipe, at: 24, y: 2)
+                  l.setTile(.pipe, at: 24, y: 3)
+                  l.setTile(.pipe, at: 24, y: 4)
+
+                  // Coin arc over pit 1
+                  l.setTile(.coin, at: 28, y: 5)
+                  l.setTile(.coin, at: 29, y: 6)
+                  l.setTile(.coin, at: 30, y: 5)
+
+                  // Mid section with Koopa, spring & elevated platforms
+                  l.setTile(.koopa, at: 36, y: 2)
+                  l.setTile(.spring, at: 39, y: 2)
+                  for x in 41...46 {
+                      l.setTile(.brick, at: x, y: 7)
+                      l.setTile(.coin, at: x, y: 8)
+                  }
+                  l.setTile(.goomba, at: 44, y: 2)
+                  l.setTile(.questionCoin, at: 48, y: 5)
+
+                  // Moving platform over pit 2
+                  l.setTile(.movingPlatform, at: 53, y: 4)
+                  l.setTile(.coin, at: 52, y: 6)
+                  l.setTile(.coin, at: 53, y: 7)
+                  l.setTile(.coin, at: 54, y: 6)
+
+                  // Classic staircase to goal flag
+                  for step in 0..<5 {
+                      for h in 0...step {
+                          l.setTile(.hardBlock, at: 60 + step, y: 2 + h)
+                      }
+                  }
+                  l.setTile(.goomba, at: 58, y: 2)
+                  l.setTile(.goalFlag, at: 72, y: 2)
+                  return l
+              }
+
+              static func level2Underground() -> LevelData {
+                  var l = LevelData(name: "1-2 地下宝库", width: 80, height: 14, theme: .underground)
+                  for x in 0..<80 {
+                      // Ceiling
+                      if x >= 4 && x <= 74 {
+                          l.setTile(.brick, at: x, y: 12)
+                          l.setTile(.brick, at: x, y: 13)
+                      }
+                      if (x >= 20 && x <= 23) || (x >= 44 && x <= 48) { continue }
+                      l.setTile(.ground, at: x, y: 0)
+                      l.setTile(.ground, at: x, y: 1)
+                  }
+                  l.setTile(.playerStart, at: 2, y: 2)
+                  l.setTile(.questionMushroom, at: 7, y: 5)
+                  l.setTile(.coin, at: 10, y: 3)
+                  l.setTile(.coin, at: 11, y: 3)
+                  l.setTile(.coin, at: 12, y: 3)
+                  l.setTile(.goomba, at: 14, y: 2)
+                  l.setTile(.goomba, at: 16, y: 2)
+
+                  // Pit 1 with moving platform
+                  l.setTile(.movingPlatform, at: 21, y: 4)
+                  l.setTile(.coin, at: 21, y: 7)
+                  l.setTile(.coin, at: 22, y: 7)
+
+                  // Underground brick treasure room
+                  for x in 27...35 {
+                      l.setTile(.brick, at: x, y: 5)
+                      if x % 2 == 1 {
+                          l.setTile(.coin, at: x, y: 6)
+                      }
+                  }
+                  l.setTile(.koopa, at: 31, y: 2)
+                  l.setTile(.pipe, at: 38, y: 2)
+                  l.setTile(.pipe, at: 38, y: 3)
+                  l.setTile(.spring, at: 42, y: 2)
+
+                  // Pit 2 with spikes & moving platform
+                  l.setTile(.movingPlatform, at: 46, y: 5)
+                  l.setTile(.hardBlock, at: 52, y: 2)
+                  l.setTile(.hardBlock, at: 52, y: 3)
+                  l.setTile(.spike, at: 55, y: 2)
+                  l.setTile(.spike, at: 56, y: 2)
+                  l.setTile(.brick, at: 55, y: 5)
+                  l.setTile(.questionCoin, at: 56, y: 5)
+                  l.setTile(.koopa, at: 62, y: 2)
+                  l.setTile(.goomba, at: 65, y: 2)
+                  l.setTile(.goalFlag, at: 73, y: 2)
+                  return l
+              }
+
+              static func level3Castle() -> LevelData {
+                  var l = LevelData(name: "1-3 熔岩城堡", width: 80, height: 14, theme: .castle)
+                  for x in 0..<80 {
+                      if x >= 3 && x <= 75 {
+                          l.setTile(.hardBlock, at: x, y: 13)
+                      }
+                      if (x >= 14 && x <= 18) || (x >= 32 && x <= 37) || (x >= 52 && x <= 57) { continue }
+                      l.setTile(.ground, at: x, y: 0)
+                      l.setTile(.ground, at: x, y: 1)
+                  }
+                  l.setTile(.playerStart, at: 2, y: 2)
+                  l.setTile(.questionMushroom, at: 6, y: 5)
+                  l.setTile(.spike, at: 10, y: 2)
+                  l.setTile(.coin, at: 10, y: 5)
+
+                  // Lava gap 1
+                  l.setTile(.movingPlatform, at: 16, y: 3)
+                  l.setTile(.goomba, at: 22, y: 2)
+                  l.setTile(.koopa, at: 26, y: 2)
+                  l.setTile(.spring, at: 30, y: 2)
+
+                  // Lava gap 2 with high platform
+                  for x in 33...36 {
+                      l.setTile(.hardBlock, at: x, y: 6)
+                      l.setTile(.coin, at: x, y: 7)
+                  }
+                  l.setTile(.spike, at: 41, y: 2)
+                  l.setTile(.spike, at: 42, y: 2)
+                  l.setTile(.brick, at: 41, y: 5)
+                  l.setTile(.questionCoin, at: 42, y: 5)
+                  l.setTile(.koopa, at: 47, y: 2)
+
+                  // Lava gap 3
+                  l.setTile(.movingPlatform, at: 54, y: 4)
+                  l.setTile(.coin, at: 54, y: 7)
+                  l.setTile(.coin, at: 55, y: 7)
+
+                  // Castle finale
+                  l.setTile(.hardBlock, at: 61, y: 2)
+                  l.setTile(.hardBlock, at: 62, y: 2)
+                  l.setTile(.hardBlock, at: 62, y: 3)
+                  l.setTile(.hardBlock, at: 63, y: 2)
+                  l.setTile(.hardBlock, at: 63, y: 3)
+                  l.setTile(.hardBlock, at: 63, y: 4)
+                  l.setTile(.goomba, at: 67, y: 2)
+                  l.setTile(.goalFlag, at: 73, y: 2)
+                  return l
+              }
+
+              static var all: [LevelData] {
+                  [level1Overworld(), level2Underground(), level3Castle()]
+              }
+          }
+
+          final class LevelStore: ObservableObject {
+              @Published var customLevels: [LevelData] = []
+              private let fileURL: URL
+
+              init() {
+                  let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+                  self.fileURL = docs.appendingPathComponent("mario_maker_levels.json")
+                  load()
+              }
+
+              func load() {
+                  guard let data = try? Data(contentsOf: fileURL),
+                        let decoded = try? JSONDecoder().decode([LevelData].self, from: data) else {
+                      return
+                  }
+                  customLevels = decoded
+              }
+
+              func saveLevel(_ level: LevelData) {
+                  if let idx = customLevels.firstIndex(where: { $0.id == level.id }) {
+                      customLevels[idx] = level
+                  } else {
+                      customLevels.insert(level, at: 0)
+                  }
+                  persist()
+              }
+
+              func deleteLevel(id: UUID) {
+                  customLevels.removeAll { $0.id == id }
+                  persist()
+              }
+
+              private func persist() {
+                  guard let data = try? JSONEncoder().encode(customLevels) else { return }
+                  try? data.write(to: fileURL, options: .atomic)
+              }
+          }
+          EOF
+
+      - name: Generate Swift Sources - Retro 8-bit PCM Sound Engine
+        run: |
+          cat << 'EOF' > Sources/SoundEngine.swift
+          import Foundation
+          import AVFoundation
+
+          enum SoundEffect: String, CaseIterable {
+              case jump
+              case coin
+              case powerUpAppear
+              case powerUp
+              case bump
+              case breakBrick
+              case stomp
+              case spring
+              case hurt
+              case die
+              case stageClear
+              case place
+              case erase
+          }
+
+          final class SoundEngine {
+              static let shared = SoundEngine()
+              var isMuted: Bool = false
+
+              private var pools: [SoundEffect: [AVAudioPlayer]] = [:]
+              private var indices: [SoundEffect: Int] = [:]
+
+              private init() {
+                  do {
+                      try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+                      try AVAudioSession.sharedInstance().setActive(true)
+                  } catch {
+                      // Ignore audio session error in restricted environments
+                  }
+                  buildPools()
+              }
+
+              func play(_ effect: SoundEffect) {
+                  guard !isMuted, let pool = pools[effect], !pool.isEmpty else { return }
+                  let idx = indices[effect] ?? 0
+                  let player = pool[idx % pool.count]
+                  indices[effect] = (idx + 1) % pool.count
+                  player.currentTime = 0
+                  player.play()
+              }
+
+              private func buildPools() {
+                  for effect in SoundEffect.allCases {
+                      let wavData = generateWAV(for: effect)
+                      var list: [AVAudioPlayer] = []
+                      for _ in 0..<3 {
+                          if let player = try? AVAudioPlayer(data: wavData) {
+                              player.volume = 0.45
+                              player.prepareToPlay()
+                              list.append(player)
+                          }
+                      }
+                      pools[effect] = list
+                      indices[effect] = 0
+                  }
+              }
+
+              private func generateWAV(for effect: SoundEffect) -> Data {
+                  let sampleRate: Double = 22050
+                  var samples: [Int16] = []
+
+                  switch effect {
+                  case .jump:
+                      samples = sweepSquare(startFreq: 260, endFreq: 760, duration: 0.16, sampleRate: sampleRate, amp: 0.45)
+                  case .coin:
+                      samples = toneSquare(freq: 987.77, duration: 0.07, sampleRate: sampleRate, amp: 0.5)
+                          + toneSquare(freq: 1318.51, duration: 0.24, sampleRate: sampleRate, amp: 0.45, decay: true)
+                  case .powerUpAppear:
+                      let notes: [Double] = [330, 392, 523, 659, 784]
+                      for n in notes {
+                          samples += toneSquare(freq: n, duration: 0.05, sampleRate: sampleRate, amp: 0.4)
+                      }
+                  case .powerUp:
+                      let notes: [Double] = [523, 659, 784, 1046, 784, 1046, 1318]
+                      for n in notes {
+                          samples += toneSquare(freq: n, duration: 0.06, sampleRate: sampleRate, amp: 0.45)
+                      }
+                  case .bump:
+                      samples = sweepSquare(startFreq: 180, endFreq: 90, duration: 0.09, sampleRate: sampleRate, amp: 0.55)
+                  case .breakBrick:
+                      samples = noiseBurst(duration: 0.14, sampleRate: sampleRate, amp: 0.55)
+                  case .stomp:
+                      samples = sweepSquare(startFreq: 420, endFreq: 140, duration: 0.10, sampleRate: sampleRate, amp: 0.5)
+                  case .spring:
+                      samples = sweepSquare(startFreq: 220, endFreq: 980, duration: 0.22, sampleRate: sampleRate, amp: 0.5)
+                  case .hurt:
+                      samples = sweepSquare(startFreq: 480, endFreq: 180, duration: 0.22, sampleRate: sampleRate, amp: 0.5)
+                  case .die:
+                      let notes: [Double] = [493.88, 698.46, 698.46, 659.25, 587.33, 523.25, 392.00]
+                      for n in notes {
+                          samples += toneSquare(freq: n, duration: 0.10, sampleRate: sampleRate, amp: 0.45, decay: true)
+                      }
+                  case .stageClear:
+                      let notes: [(Double, Double)] = [
+                          (523.25, 0.10), (659.25, 0.10), (783.99, 0.10), (1046.50, 0.22),
+                          (783.99, 0.10), (1046.50, 0.35)
+                      ]
+                      for (f, d) in notes {
+                          samples += toneSquare(freq: f, duration: d, sampleRate: sampleRate, amp: 0.45, decay: true)
+                      }
+                  case .place:
+                      samples = toneSquare(freq: 660, duration: 0.04, sampleRate: sampleRate, amp: 0.35, decay: true)
+                  case .erase:
+                      samples = toneSquare(freq: 280, duration: 0.045, sampleRate: sampleRate, amp: 0.35, decay: true)
+                  }
+
+                  return encodePCM16WAV(samples: samples, sampleRate: Int(sampleRate))
+              }
+
+              private func toneSquare(freq: Double, duration: Double, sampleRate: Double, amp: Double, decay: Bool = false) -> [Int16] {
+                  let count = Int(duration * sampleRate)
+                  var out = [Int16](repeating: 0, count: count)
+                  for i in 0..<count {
+                      let t = Double(i) / sampleRate
+                      let env = decay ? max(0.0, 1.0 - Double(i) / Double(count)) : 1.0
+                      let wave: Double = sin(2.0 * .pi * freq * t) >= 0 ? 1.0 : -1.0
+                      out[i] = Int16(max(-32767.0, min(32767.0, wave * amp * env * 32767.0)))
+                  }
+                  return out
+              }
+
+              private func sweepSquare(startFreq: Double, endFreq: Double, duration: Double, sampleRate: Double, amp: Double) -> [Int16] {
+                  let count = Int(duration * sampleRate)
+                  var out = [Int16](repeating: 0, count: count)
+                  var phase: Double = 0
+                  for i in 0..<count {
+                      let progress = Double(i) / Double(max(1, count))
+                      let freq = startFreq + (endFreq - startFreq) * progress
+                      phase += 2.0 * .pi * freq / sampleRate
+                      let env = max(0.0, 1.0 - progress * 0.6)
+                      let wave: Double = sin(phase) >= 0 ? 1.0 : -1.0
+                      out[i] = Int16(max(-32767.0, min(32767.0, wave * amp * env * 32767.0)))
+                  }
+                  return out
+              }
+
+              private func noiseBurst(duration: Double, sampleRate: Double, amp: Double) -> [Int16] {
+                  let count = Int(duration * sampleRate)
+                  var out = [Int16](repeating: 0, count: count)
+                  var seed: UInt32 = 0x12345678
+                  for i in 0..<count {
+                      seed = seed &* 1664525 &+ 1013904223
+                      let rand = Double(Int32(bitPattern: seed)) / Double(Int32.max)
+                      let env = max(0.0, 1.0 - Double(i) / Double(count))
+                      out[i] = Int16(max(-32767.0, min(32767.0, rand * amp * env * 32767.0)))
+                  }
+                  return out
+              }
+
+              private func encodePCM16WAV(samples: [Int16], sampleRate: Int) -> Data {
+                  let numChannels: UInt16 = 1
+                  let bitsPerSample: UInt16 = 16
+                  let byteRate = UInt32(sampleRate * Int(numChannels) * Int(bitsPerSample / 8))
+                  let blockAlign = UInt16(numChannels * (bitsPerSample / 8))
+                  let dataSize = UInt32(samples.count * 2)
+                  let riffSize = UInt32(36) + dataSize
+
+                  var data = Data()
+                  data.append(contentsOf: "RIFF".utf8)
+                  var v32 = riffSize.littleEndian
+                  data.append(Data(bytes: &v32, count: 4))
+                  data.append(contentsOf: "WAVE".utf8)
+                  data.append(contentsOf: "fmt ".utf8)
+                  v32 = UInt32(16).littleEndian
+                  data.append(Data(bytes: &v32, count: 4))
+                  var v16 = UInt16(1).littleEndian
+                  data.append(Data(bytes: &v16, count: 2))
+                  v16 = numChannels.littleEndian
+                  data.append(Data(bytes: &v16, count: 2))
+                  v32 = UInt32(sampleRate).littleEndian
+                  data.append(Data(bytes: &v32, count: 4))
+                  v32 = byteRate.littleEndian
+                  data.append(Data(bytes: &v32, count: 4))
+                  v16 = blockAlign.littleEndian
+                  data.append(Data(bytes: &v16, count: 2))
+                  v16 = bitsPerSample.littleEndian
+                  data.append(Data(bytes: &v16, count: 2))
+                  data.append(contentsOf: "data".utf8)
+                  v32 = dataSize.littleEndian
+                  data.append(Data(bytes: &v32, count: 4))
+
+                  samples.withUnsafeBufferPointer { ptr in
+                      if let base = ptr.baseAddress {
+                          data.append(UnsafeBufferPointer(start: UnsafeRawPointer(base).assumingMemoryBound(to: UInt8.self), count: samples.count * 2))
+                      }
+                  }
+                  return data
+              }
+          }
+          EOF
+
+      - name: Generate Swift Sources - Procedural Pixel-Art Sprite Factory
+        run: |
+          cat << 'EOF' > Sources/PixelSprites.swift
+          import SpriteKit
+          import UIKit
+
+          final class PixelSprites {
+              static let shared = PixelSprites()
+              private var cache: [String: SKTexture] = [:]
+
+              private init() {}
+
+              func texture(for tile: TileType, theme: LevelTheme) -> SKTexture {
+                  let key = "tile_\(tile.rawValue)_\(theme.rawValue)"
+                  if let cached = cache[key] { return cached }
+                  let tex = buildTileTexture(tile: tile, theme: theme)
+                  tex.filteringMode = .nearest
+                  cache[key] = tex
+                  return tex
+              }
+
+              func usedBlockTexture(theme: LevelTheme) -> SKTexture {
+                  let key = "used_\(theme.rawValue)"
+                  if let cached = cache[key] { return cached }
+                  let base: UIColor = theme == .castle ? UIColor(red: 0.35, green: 0.35, blue: 0.38, alpha: 1) : UIColor(red: 0.56, green: 0.42, blue: 0.28, alpha: 1)
+                  let dark: UIColor = UIColor(red: 0.22, green: 0.16, blue: 0.10, alpha: 1)
+                  let tex = renderPixelGrid(size: 16) { ctx in
+                      fillRect(ctx, 0, 0, 16, 16, dark)
+                      fillRect(ctx, 1, 1, 14, 14, base)
+                      fillRect(ctx, 2, 2, 2, 2, dark)
+                      fillRect(ctx, 12, 2, 2, 2, dark)
+                      fillRect(ctx, 2, 12, 2, 2, dark)
+                      fillRect(ctx, 12, 12, 2, 2, dark)
+                  }
+                  cache[key] = tex
+                  return tex
+              }
+
+              func mushroomTexture() -> SKTexture {
+                  let key = "mushroom"
+                  if let cached = cache[key] { return cached }
+                  let grid = [
+                      ".....RRRRRR.....",
+                      "...RRRRRRRRRR...",
+                      "..RRRWWWWWWRRR..",
+                      ".RRRWWWWWWWWRRR.",
+                      ".RRWWWWWWWWWWRR.",
+                      "RRRRWWWRRWWWRRRR",
+                      "RRRRRRWRRWRRRRRR",
+                      "RRRRRRRRRRRRRRRR",
+                      "BBBBBBBBBBBBBBBB",
+                      "..BBBBSSSSSSSS..",
+                      "..BBSSBBSSBBSS..",
+                      "..BBSSBBSSBBSS..",
+                      "...BSSSSSSSSB...",
+                      "...BBBBBBBBBB...",
+                      "................",
+                      "................"
+                  ]
+                  let palette: [Character: UIColor] = [
+                      "R": UIColor(red: 0.92, green: 0.18, blue: 0.15, alpha: 1),
+                      "W": .white,
+                      "S": UIColor(red: 0.99, green: 0.84, blue: 0.64, alpha: 1),
+                      "B": UIColor(red: 0.12, green: 0.08, blue: 0.06, alpha: 1)
+                  ]
+                  let tex = renderMatrix(grid, palette: palette)
+                  cache[key] = tex
+                  return tex
+              }
+
+              func marioTexture(isBig: Bool, frame: Int) -> SKTexture {
+                  let key = "mario_\(isBig ? "big" : "small")_\(frame)"
+                  if let cached = cache[key] { return cached }
+                  let palette: [Character: UIColor] = [
+                      "R": UIColor(red: 0.90, green: 0.16, blue: 0.14, alpha: 1),
+                      "B": UIColor(red: 0.14, green: 0.36, blue: 0.85, alpha: 1),
+                      "S": UIColor(red: 0.99, green: 0.78, blue: 0.56, alpha: 1),
+                      "H": UIColor(red: 0.42, green: 0.22, blue: 0.08, alpha: 1),
+                      "Y": UIColor(red: 0.98, green: 0.84, blue: 0.20, alpha: 1),
+                      "K": UIColor(red: 0.10, green: 0.07, blue: 0.05, alpha: 1)
+                  ]
+                  let smallIdle = [
+                      "....RRRRRR......",
+                      "...RRRRRRRRR....",
+                      "...HHHSSKSS.....",
+                      "..HSHSSSKSSS....",
+                      "..HSHHSSSKSSS...",
+                      "..HHSSSSKKKK....",
+                      "....SSSSSSS.....",
+                      "...RRBRRR.......",
+                      "..RRRBRRBRR.....",
+                      ".RRRRBBBBBRR....",
+                      ".SSRYBYYBYRS....",
+                      ".SSSBBBBBBSS....",
+                      "..SSBBBBBBSS....",
+                      "...BBB..BBB.....",
+                      "..HHH....HHH....",
+                      ".HHHH....HHHH..."
+                  ]
+                  let smallRun = [
+                      "....RRRRRR......",
+                      "...RRRRRRRRR....",
+                      "...HHHSSKSS.....",
+                      "..HSHSSSKSSS....",
+                      "..HSHHSSSKSSS...",
+                      "..HHSSSSKKKK....",
+                      "....SSSSSSS.....",
+                      "..RRRBRRR.......",
+                      ".RRRRBRRBRRR....",
+                      "SSSSBBBBBBSS....",
+                      "SS..BYBBYB..S...",
+                      "....BBBBBB......",
+                      "...BBB..BBB.....",
+                      "..HHH....HHH....",
+                      ".HHH......HHH...",
+                      "................"
+                  ]
+                  let bigIdle = [
+                      "....RRRRRR......",
+                      "...RRRRRRRRR....",
+                      "...HHHSSKSS.....",
+                      "..HSHSSSKSSS....",
+                      "..HSHHSSSKSSS...",
+                      "..HHSSSSKKKK....",
+                      "....SSSSSSS.....",
+                      "...RRBRRBRR.....",
+                      "..RRRBRRBRRR....",
+                      ".RRRRBBBBBRRR...",
+                      ".SSRYBBBBBYRS...",
+                      ".SSSBBBBBBSSS...",
+                      ".SSSBBBBBBSSS...",
+                      "..SSBBBBBBSS....",
+                      "...BBBBBBBB.....",
+                      "...BBB..BBB.....",
+                      "...BBB..BBB.....",
+                      "...BBB..BBB.....",
+                      "..HHH....HHH....",
+                      ".HHHH....HHHH..."
+                  ]
+                  let grid = isBig ? bigIdle : (frame % 2 == 0 ? smallIdle : smallRun)
+                  let tex = renderMatrix(grid, palette: palette)
+                  cache[key] = tex
+                  return tex
+              }
+
+              func goombaTexture(squished: Bool) -> SKTexture {
+                  let key = "goomba_\(squished)"
+                  if let cached = cache[key] { return cached }
+                  let palette: [Character: UIColor] = [
+                      "M": UIColor(red: 0.62, green: 0.30, blue: 0.12, alpha: 1),
+                      "D": UIColor(red: 0.36, green: 0.16, blue: 0.06, alpha: 1),
+                      "S": UIColor(red: 0.96, green: 0.80, blue: 0.58, alpha: 1),
+                      "W": .white,
+                      "K": .black
+                  ]
+                  let normal = [
+                      "......MMMM......",
+                      "....MMMMMMMM....",
+                      "...MMMMMMMMMM...",
+                      "..MMMMMMMMMMMM..",
+                      ".MMKKMMMMMMKKMM.",
+                      ".MMWKMMMMMMKWMM.",
+                      "MMMWKKMMMMKKWMMM",
+                      "MMMMMMMMMMMMMMMM",
+                      ".DDDDDDDDDDDDDD.",
+                      "....SSSSSSSS....",
+                      "...SSSSSSSSSS...",
+                      "...SSSSSSSSSS...",
+                      "..KKKSSSSSSKKK..",
+                      ".KKKKKSSSSKKKKK.",
+                      ".KKKKK....KKKKK.",
+                      "................"
+                  ]
+                  let flat = [
+                      "................",
+                      "................",
+                      "................",
+                      "................",
+                      "................",
+                      "................",
+                      "................",
+                      "................",
+                      "..MMMMMMMMMMMM..",
+                      ".MMKKMMMMMMKKMM.",
+                      "MMMMMMMMMMMMMMMM",
+                      ".DDDDDDDDDDDDDD.",
+                      "..KKKSSSSSSKKK..",
+                      ".KKKKKKKKKKKKKK.",
+                      "................",
+                      "................"
+                  ]
+                  let tex = renderMatrix(squished ? flat : normal, palette: palette)
+                  cache[key] = tex
+                  return tex
+              }
+
+              func koopaTexture(isShell: Bool) -> SKTexture {
+                  let key = "koopa_\(isShell)"
+                  if let cached = cache[key] { return cached }
+                  let palette: [Character: UIColor] = [
+                      "G": UIColor(red: 0.14, green: 0.72, blue: 0.24, alpha: 1),
+                      "D": UIColor(red: 0.06, green: 0.42, blue: 0.12, alpha: 1),
+                      "Y": UIColor(red: 0.99, green: 0.86, blue: 0.36, alpha: 1),
+                      "W": .white,
+                      "K": .black
+                  ]
+                  let walk = [
+                      "..........YYYY..",
+                      ".........YYWKYY.",
+                      ".........YYKKYY.",
+                      ".........YYYYYY.",
+                      "....GGGG..YYYY..",
+                      "..GGGGGGGGYYY...",
+                      ".GGDGGGGGDGYY...",
+                      ".GGGGGGGGGGY....",
+                      "GGDGGGGGGDGG....",
+                      "GGGGGGGGGGGG....",
+                      ".WWWWWWWWWW.....",
+                      "..YYYYYYYY......",
+                      "..YYY..YYY......",
+                      ".YYYY..YYYY.....",
+                      ".DDD....DDD.....",
+                      "................"
+                  ]
+                  let shell = [
+                      "................",
+                      "................",
+                      "................",
+                      "................",
+                      "....GGGGGGGG....",
+                      "..GGGGGGGGGGGG..",
+                      ".GGDGGGGGGGGDGG.",
+                      ".GGGGGGGGGGGGGG.",
+                      "GGDGGGGGGGGGGDGG",
+                      "GGGGGGGGGGGGGGGG",
+                      "GGGGDGGGGGGDGGGG",
+                      ".WWWWWWWWWWWWWW.",
+                      "..DDDDDDDDDDDD..",
+                      "................",
+                      "................",
+                      "................"
+                  ]
+                  let tex = renderMatrix(isShell ? shell : walk, palette: palette)
+                  cache[key] = tex
+                  return tex
+              }
+
+              private func buildTileTexture(tile: TileType, theme: LevelTheme) -> SKTexture {
+                  switch tile {
+                  case .empty:
+                      return renderPixelGrid(size: 16) { _ in }
+                  case .ground:
+                      return renderPixelGrid(size: 16) { ctx in
+                          switch theme {
+                          case .overworld:
+                              fillRect(ctx, 0, 0, 16, 16, UIColor(red: 0.74, green: 0.42, blue: 0.20, alpha: 1))
+                              fillRect(ctx, 0, 12, 16, 4, UIColor(red: 0.18, green: 0.72, blue: 0.24, alpha: 1))
+                              fillRect(ctx, 0, 14, 16, 2, UIColor(red: 0.36, green: 0.88, blue: 0.36, alpha: 1))
+                              fillRect(ctx, 2, 4, 3, 3, UIColor(red: 0.56, green: 0.28, blue: 0.12, alpha: 1))
+                              fillRect(ctx, 10, 6, 3, 3, UIColor(red: 0.56, green: 0.28, blue: 0.12, alpha: 1))
+                              fillRect(ctx, 6, 1, 2, 2, UIColor(red: 0.86, green: 0.56, blue: 0.32, alpha: 1))
+                          case .underground:
+                              fillRect(ctx, 0, 0, 16, 16, UIColor(red: 0.08, green: 0.34, blue: 0.46, alpha: 1))
+                              fillRect(ctx, 1, 1, 6, 6, UIColor(red: 0.14, green: 0.52, blue: 0.66, alpha: 1))
+                              fillRect(ctx, 9, 1, 6, 6, UIColor(red: 0.14, green: 0.52, blue: 0.66, alpha: 1))
+                              fillRect(ctx, 1, 9, 6, 6, UIColor(red: 0.14, green: 0.52, blue: 0.66, alpha: 1))
+                              fillRect(ctx, 9, 9, 6, 6, UIColor(red: 0.14, green: 0.52, blue: 0.66, alpha: 1))
+                          case .castle:
+                              fillRect(ctx, 0, 0, 16, 16, UIColor(red: 0.24, green: 0.24, blue: 0.28, alpha: 1))
+                              fillRect(ctx, 1, 1, 14, 6, UIColor(red: 0.42, green: 0.42, blue: 0.48, alpha: 1))
+                              fillRect(ctx, 1, 9, 6, 6, UIColor(red: 0.42, green: 0.42, blue: 0.48, alpha: 1))
+                              fillRect(ctx, 9, 9, 6, 6, UIColor(red: 0.42, green: 0.42, blue: 0.48, alpha: 1))
+                          }
+                      }
+                  case .brick:
+                      return renderPixelGrid(size: 16) { ctx in
+                          let mortar = UIColor(red: 0.18, green: 0.10, blue: 0.06, alpha: 1)
+                          let face: UIColor = theme == .underground
+                              ? UIColor(red: 0.18, green: 0.58, blue: 0.72, alpha: 1)
+                              : (theme == .castle ? UIColor(red: 0.52, green: 0.34, blue: 0.34, alpha: 1) : UIColor(red: 0.80, green: 0.34, blue: 0.16, alpha: 1))
+                          fillRect(ctx, 0, 0, 16, 16, mortar)
+                          fillRect(ctx, 1, 9, 6, 6, face)
+                          fillRect(ctx, 8, 9, 7, 6, face)
+                          fillRect(ctx, 1, 1, 3, 7, face)
+                          fillRect(ctx, 5, 1, 6, 7, face)
+                          fillRect(ctx, 12, 1, 3, 7, face)
+                      }
+                  case .questionCoin, .questionMushroom:
+                      let grid = [
+                          "BBBBBBBBBBBBBBBB",
+                          "BYYYYYYYYYYYYYYB",
+                          "BYOYYYYYYYYYYOYB",
+                          "BYYYYWWWWWWYYYYB",
+                          "BYYYYWWYYWWYYYYB",
+                          "BYYYYYYYYWWYYYYB",
+                          "BYYYYYYWWYYYYYYB",
+                          "BYYYYYYWWYYYYYYB",
+                          "BYYYYYYYYYYYYYYB",
+                          "BYYYYYYWWYYYYYYB",
+                          "BYYYYYYWWYYYYYYB",
+                          "BYYYYYYYYYYYYYYB",
+                          "BYYYYYYYYYYYYYYB",
+                          "BYOYYYYYYYYYYOYB",
+                          "BYYYYYYYYYYYYYYB",
+                          "BBBBBBBBBBBBBBBB"
+                      ]
+                      let qColor: UIColor = tile == .questionMushroom
+                          ? UIColor(red: 1.0, green: 0.58, blue: 0.20, alpha: 1)
+                          : UIColor(red: 0.99, green: 0.78, blue: 0.14, alpha: 1)
+                      return renderMatrix(grid, palette: [
+                          "B": UIColor(red: 0.25, green: 0.14, blue: 0.04, alpha: 1),
+                          "Y": qColor,
+                          "O": UIColor(red: 0.72, green: 0.38, blue: 0.08, alpha: 1),
+                          "W": .white
+                      ])
+                  case .hardBlock:
+                      return renderPixelGrid(size: 16) { ctx in
+                          fillRect(ctx, 0, 0, 16, 16, UIColor(red: 0.24, green: 0.16, blue: 0.10, alpha: 1))
+                          fillRect(ctx, 1, 1, 14, 14, UIColor(red: 0.62, green: 0.44, blue: 0.28, alpha: 1))
+                          fillRect(ctx, 2, 12, 12, 2, UIColor(red: 0.84, green: 0.66, blue: 0.46, alpha: 1))
+                          fillRect(ctx, 2, 2, 2, 12, UIColor(red: 0.84, green: 0.66, blue: 0.46, alpha: 1))
+                          fillRect(ctx, 4, 4, 8, 8, UIColor(red: 0.54, green: 0.36, blue: 0.22, alpha: 1))
+                      }
+                  case .pipe:
+                      return renderPixelGrid(size: 16) { ctx in
+                          fillRect(ctx, 0, 0, 16, 16, UIColor(red: 0.04, green: 0.32, blue: 0.08, alpha: 1))
+                          fillRect(ctx, 1, 0, 14, 15, UIColor(red: 0.12, green: 0.72, blue: 0.20, alpha: 1))
+                          fillRect(ctx, 3, 0, 3, 15, UIColor(red: 0.48, green: 0.96, blue: 0.46, alpha: 1))
+                          fillRect(ctx, 11, 0, 3, 15, UIColor(red: 0.06, green: 0.48, blue: 0.12, alpha: 1))
+                          fillRect(ctx, 0, 11, 16, 1, UIColor(red: 0.04, green: 0.32, blue: 0.08, alpha: 1))
+                      }
+                  case .coin:
+                      let grid = [
+                          "................",
+                          ".....YYYYYY.....",
+                          "....YYWWWWYY....",
+                          "...YYWYYYYOYY...",
+                          "...YYWYOOYOYY...",
+                          "...YYWYOOYOYY...",
+                          "...YYWYOOYOYY...",
+                          "...YYWYOOYOYY...",
+                          "...YYWYOOYOYY...",
+                          "...YYWYOOYOYY...",
+                          "...YYWYYYYOYY...",
+                          "....YYOOOOYY....",
+                          ".....YYYYYY.....",
+                          "................",
+                          "................",
+                          "................"
+                      ]
+                      return renderMatrix(grid, palette: [
+                          "Y": UIColor(red: 1.0, green: 0.84, blue: 0.12, alpha: 1),
+                          "W": UIColor(red: 1.0, green: 0.98, blue: 0.75, alpha: 1),
+                          "O": UIColor(red: 0.80, green: 0.50, blue: 0.04, alpha: 1)
+                      ])
+                  case .spike:
+                      return renderPixelGrid(size: 16) { ctx in
+                          let dark = UIColor(red: 0.25, green: 0.28, blue: 0.34, alpha: 1)
+                          let light = UIColor(red: 0.86, green: 0.90, blue: 0.95, alpha: 1)
+                          fillRect(ctx, 0, 0, 16, 3, dark)
+                          for offset in [1, 9] {
+                              fillRect(ctx, offset, 3, 6, 3, dark)
+                              fillRect(ctx, offset + 1, 6, 4, 4, dark)
+                              fillRect(ctx, offset + 2, 10, 2, 4, light)
+                              fillRect(ctx, offset + 1, 4, 2, 6, light)
+                          }
+                      }
+                  case .spring:
+                      return renderPixelGrid(size: 16) { ctx in
+                          fillRect(ctx, 1, 0, 14, 3, UIColor(red: 0.86, green: 0.16, blue: 0.16, alpha: 1))
+                          fillRect(ctx, 1, 12, 14, 4, UIColor(red: 0.92, green: 0.20, blue: 0.20, alpha: 1))
+                          fillRect(ctx, 2, 14, 12, 1, UIColor(red: 1.0, green: 0.76, blue: 0.76, alpha: 1))
+                          fillRect(ctx, 3, 3, 10, 2, .white)
+                          fillRect(ctx, 5, 5, 6, 2, UIColor(red: 0.75, green: 0.78, blue: 0.82, alpha: 1))
+                          fillRect(ctx, 3, 7, 10, 2, .white)
+                          fillRect(ctx, 5, 9, 6, 3, UIColor(red: 0.75, green: 0.78, blue: 0.82, alpha: 1))
+                      }
+                  case .movingPlatform:
+                      return renderPixelGrid(size: 16) { ctx in
+                          fillRect(ctx, 0, 4, 16, 8, UIColor(red: 0.22, green: 0.12, blue: 0.04, alpha: 1))
+                          fillRect(ctx, 1, 5, 14, 6, UIColor(red: 0.98, green: 0.64, blue: 0.14, alpha: 1))
+                          fillRect(ctx, 2, 9, 12, 2, UIColor(red: 1.0, green: 0.88, blue: 0.45, alpha: 1))
+                          fillRect(ctx, 3, 6, 2, 2, UIColor(red: 0.55, green: 0.28, blue: 0.06, alpha: 1))
+                          fillRect(ctx, 11, 6, 2, 2, UIColor(red: 0.55, green: 0.28, blue: 0.06, alpha: 1))
+                      }
+                  case .goomba:
+                      return goombaTexture(squished: false)
+                  case .koopa:
+                      return koopaTexture(isShell: false)
+                  case .playerStart:
+                      return marioTexture(isBig: false, frame: 0)
+                  case .goalFlag:
+                      return renderPixelGrid(size: 16) { ctx in
+                          fillRect(ctx, 7, 0, 2, 14, UIColor(red: 0.92, green: 0.94, blue: 0.96, alpha: 1))
+                          fillRect(ctx, 6, 13, 4, 3, UIColor(red: 0.98, green: 0.82, blue: 0.14, alpha: 1))
+                          fillRect(ctx, 1, 7, 6, 6, UIColor(red: 0.16, green: 0.80, blue: 0.28, alpha: 1))
+                          fillRect(ctx, 2, 9, 2, 2, .white)
+                      }
+                  }
+              }
+
+              private func renderPixelGrid(size: Int, draw: (CGContext) -> Void) -> SKTexture {
+                  let scale = 2
+                  let px = size * scale
+                  let renderer = UIGraphicsImageRenderer(size: CGSize(width: px, height: px))
+                  let img = renderer.image { ctx in
+                      let cg = ctx.cgContext
+                      cg.interpolationQuality = .none
+                      cg.translateBy(x: 0, y: CGFloat(px))
+                      cg.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+                      draw(cg)
+                  }
+                  let tex = SKTexture(image: img)
+                  tex.filteringMode = .nearest
+                  return tex
+              }
+
+              private func fillRect(_ ctx: CGContext, _ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: UIColor) {
+                  ctx.setFillColor(color.cgColor)
+                  ctx.fill(CGRect(x: x, y: y, width: w, height: h))
+              }
+
+              private func renderMatrix(_ rows: [String], palette: [Character: UIColor]) -> SKTexture {
+                  let h = rows.count
+                  let w = rows.first?.count ?? 16
+                  let scale = 2
+                  let renderer = UIGraphicsImageRenderer(size: CGSize(width: w * scale, height: h * scale))
+                  let img = renderer.image { ctx in
+                      let cg = ctx.cgContext
+                      cg.interpolationQuality = .none
+                      for (rIdx, row) in rows.enumerated() {
+                          for (cIdx, ch) in row.enumerated() {
+                              if let color = palette[ch] {
+                                  cg.setFillColor(color.cgColor)
+                                  cg.fill(CGRect(x: cIdx * scale, y: rIdx * scale, width: scale, height: scale))
+                              }
+                          }
+                      }
+                  }
+                  let tex = SKTexture(image: img)
+                  tex.filteringMode = .nearest
+                  return tex
+              }
+          }
+          EOF
+
+      - name: Generate Swift Sources - Core SpriteKit Engine (Editor + Platformer)
+        run: |
+          cat << 'EOF' > Sources/GameScene.swift
+          import SpriteKit
+          import SwiftUI
+
+          final class ControlInput {
+              var left: Bool = false
+              var right: Bool = false
+              var jump: Bool = false
+              var run: Bool = false
+              var jumpBufferedTime: TimeInterval = 0
+          }
+
+          final class GameController: ObservableObject {
+              @Published var mode: AppMode = .edit
+              @Published var selectedTile: TileType = .ground
+              @Published var editTool: EditTool = .draw
+              @Published var currentLevel: LevelData
+              @Published var score: Int = 0
+              @Published var coins: Int = 0
+              @Published var timeRemaining: Int = 300
+              @Published var playState: PlayState = .playing
+              @Published var cameraProgress: Double = 0.0
+              @Published var canUndo: Bool = false
+              @Published var isMuted: Bool = false {
+                  didSet { SoundEngine.shared.isMuted = isMuted }
+              }
+
+              let controlInput = ControlInput()
+              let store = LevelStore()
+              let scene: MarioMakerScene
+
+              private var undoStack: [[Int]] = []
+
+              init() {
+                  let starter = BuiltInLevels.level1Overworld()
+                  self.currentLevel = starter
+                  self.scene = MarioMakerScene(size: CGSize(width: 844, height: 390))
+                  self.scene.scaleMode = .resizeFill
+                  self.scene.controller = self
+                  self.scene.loadLevel(starter, mode: .edit)
+              }
+
+              func selectLevel(_ level: LevelData) {
+                  undoStack.removeAll()
+                  canUndo = false
+                  currentLevel = level
+                  mode = .edit
+                  cameraProgress = 0
+                  scene.loadLevel(level, mode: .edit)
+              }
+
+              func setTheme(_ theme: LevelTheme) {
+                  currentLevel.theme = theme
+                  scene.loadLevel(currentLevel, mode: mode)
+              }
+
+              func startPlay() {
+                  mode = .play
+                  score = 0
+                  coins = 0
+                  timeRemaining = 300
+                  playState = .playing
+                  controlInput.left = false
+                  controlInput.right = false
+                  controlInput.jump = false
+                  controlInput.run = false
+                  scene.loadLevel(currentLevel, mode: .play)
+              }
+
+              func stopPlay() {
+                  mode = .edit
+                  playState = .playing
+                  scene.loadLevel(currentLevel, mode: .edit)
+              }
+
+              func restartPlay() {
+                  startPlay()
+              }
+
+              func pushUndoSnapshot() {
+                  undoStack.append(currentLevel.tiles)
+                  if undoStack.count > 30 {
+                      undoStack.removeFirst()
+                  }
+                  canUndo = !undoStack.isEmpty
+              }
+
+              func undo() {
+                  guard let prev = undoStack.popLast() else { return }
+                  currentLevel.tiles = prev
+                  canUndo = !undoStack.isEmpty
+                  scene.loadLevel(currentLevel, mode: .edit)
+              }
+
+              func clearLevel() {
+                  pushUndoSnapshot()
+                  let blank = BuiltInLevels.blank(name: currentLevel.name, theme: currentLevel.theme)
+                  currentLevel.tiles = blank.tiles
+                  scene.loadLevel(currentLevel, mode: .edit)
+              }
+
+              func saveCurrentLevel() {
+                  store.saveLevel(currentLevel)
+              }
+
+              func setCameraProgress(_ progress: Double) {
+                  cameraProgress = max(0, min(1, progress))
+                  scene.setEditorCamera(progress: cameraProgress)
+              }
+          }
+
+          final class MarioMakerScene: SKScene {
+              weak var controller: GameController?
+
+              private let tileSize: CGFloat = 32
+              private var level: LevelData = BuiltInLevels.level1Overworld()
+              private var mode: AppMode = .edit
+
+              private let worldNode = SKNode()
+              private let bgNode = SKNode()
+              private let gridNode = SKNode()
+              private let camNode = SKCameraNode()
+
+              private var tileNodes: [Int: SKSpriteNode] = [:]
+              private var usedBlocks: Set<Int> = []
+
+              // Player state
+              private var playerNode: SKSpriteNode?
+              private var playerPos: CGPoint = .zero
+              private var playerVel: CGVector = .zero
+              private var playerFacingRight: Bool = true
+              private var isOnGround: Bool = false
+              private var isBigMario: Bool = false
+              private var invulnerableTimer: TimeInterval = 0
+              private var coyoteTimer: TimeInterval = 0
+              private var animTimer: TimeInterval = 0
+              private var walkFrame: Int = 0
+              private var levelClock: TimeInterval = 0
+              private var lastUpdateTime: TimeInterval = 0
+              private var playActive: Bool = false
+
+              // Dynamic entities
+              private struct EnemyEntity {
+                  let id: Int
+                  let isKoopa: Bool
+                  var node: SKSpriteNode
+                  var pos: CGPoint
+                  var vel: CGVector
+                  var active: Bool
+                  var alive: Bool
+                  var isShell: Bool
+                  var shellMoving: Bool
+              }
+              private var enemies: [EnemyEntity] = []
+              private var nextEntityId: Int = 1
+
+              private struct MushroomEntity {
+                  var node: SKSpriteNode
+                  var pos: CGPoint
+                  var vel: CGVector
+                  var alive: Bool
+              }
+              private var mushrooms: [MushroomEntity] = []
+
+              private struct PlatformEntity {
+                  var node: SKSpriteNode
+                  var originX: CGFloat
+                  var y: CGFloat
+                  var phase: CGFloat
+                  var prevX: CGFloat
+                  var currentX: CGFloat
+              }
+              private var platforms: [PlatformEntity] = []
+
+              private var goalX: CGFloat = 0
+              private var flagNode: SKSpriteNode?
+
+              // Editor touch tracking
+              private var lastPanPoint: CGPoint?
+              private var lastPaintedGrid: (Int, Int)?
+
+              override func didMove(to view: SKView) {
+                  if worldNode.parent == nil {
+                      addChild(bgNode)
+                      addChild(worldNode)
+                      addChild(gridNode)
+                      camera = camNode
+                      addChild(camNode)
+                  }
+                  rebuildScene()
+              }
+
+              override func didChangeSize(_ oldSize: CGSize) {
+                  super.didChangeSize(oldSize)
+                  clampCamera()
+              }
+
+              func loadLevel(_ level: LevelData, mode: AppMode) {
+                  self.level = level
+                  self.mode = mode
+                  rebuildScene()
+              }
+
+              func setEditorCamera(progress: Double) {
+                  guard mode == .edit else { return }
+                  let worldWidth = CGFloat(level.width) * tileSize
+                  let halfW = max(size.width / 2, 100)
+                  let minX = halfW
+                  let maxX = max(minX, worldWidth - halfW)
+                  camNode.position.x = minX + (maxX - minX) * CGFloat(progress)
+                  updateBackgroundParallax()
+              }
+
+              private func rebuildScene() {
+                  worldNode.removeAllChildren()
+                  bgNode.removeAllChildren()
+                  gridNode.removeAllChildren()
+                  tileNodes.removeAll()
+                  usedBlocks.removeAll()
+                  enemies.removeAll()
+                  mushrooms.removeAll()
+                  platforms.removeAll()
+                  playerNode = nil
+                  flagNode = nil
+                  lastUpdateTime = 0
+                  levelClock = 0
+
+                  buildBackground()
+                  buildGridOverlay()
+                  buildTilesAndEntities()
+
+                  let worldHeight = CGFloat(level.height) * tileSize
+                  let camY = max(size.height / 2, worldHeight / 2)
+                  if mode == .play {
+                      playActive = true
+                      isBigMario = false
+                      invulnerableTimer = 0
+                      playerVel = .zero
+                      camNode.position = CGPoint(x: max(size.width / 2, playerPos.x), y: camY)
+                  } else {
+                      playActive = false
+                      let progress = controller?.cameraProgress ?? 0
+                      camNode.position = CGPoint(x: size.width / 2, y: camY)
+                      setEditorCamera(progress: progress)
+                  }
+                  clampCamera()
+              }
+
+              private func buildBackground() {
+                  switch level.theme {
+                  case .overworld:
+                      backgroundColor = UIColor(red: 0.36, green: 0.58, blue: 0.98, alpha: 1)
+                  case .underground:
+                      backgroundColor = UIColor(red: 0.04, green: 0.06, blue: 0.12, alpha: 1)
+                  case .castle:
+                      backgroundColor = UIColor(red: 0.10, green: 0.05, blue: 0.06, alpha: 1)
+                  }
+
+                  let worldWidth = CGFloat(level.width) * tileSize
+                  if level.theme == .overworld {
+                      for i in 0..<14 {
+                          let cx = CGFloat(i) * 210 + 90
+                          let cy = CGFloat(level.height) * tileSize - CGFloat(55 + (i % 3) * 36)
+                          let cloud = SKShapeNode(rectOf: CGSize(width: 78, height: 24), cornerRadius: 12)
+                          cloud.fillColor = UIColor(white: 1.0, alpha: 0.85)
+                          cloud.strokeColor = .clear
+                          cloud.position = CGPoint(x: cx, y: cy)
+                          cloud.zPosition = -20
+                          bgNode.addChild(cloud)
+
+                          let hill = SKShapeNode(ellipseOf: CGSize(width: 170, height: 110))
+                          hill.fillColor = UIColor(red: 0.22, green: 0.68, blue: 0.28, alpha: 0.55)
+                          hill.strokeColor = .clear
+                          hill.position = CGPoint(x: CGFloat(i) * 260 + 130, y: tileSize * 2)
+                          hill.zPosition = -18
+                          bgNode.addChild(hill)
+                      }
+                  } else if level.theme == .castle {
+                      let lava = SKSpriteNode(color: UIColor(red: 0.95, green: 0.28, blue: 0.08, alpha: 0.85), size: CGSize(width: worldWidth, height: 24))
+                      lava.position = CGPoint(x: worldWidth / 2, y: 12)
+                      lava.zPosition = -15
+                      bgNode.addChild(lava)
+                  }
+              }
+
+              private func buildGridOverlay() {
+                  gridNode.isHidden = (mode != .edit)
+                  guard mode == .edit else { return }
+                  let path = CGMutablePath()
+                  let totalW = CGFloat(level.width) * tileSize
+                  let totalH = CGFloat(level.height) * tileSize
+                  for x in 0...level.width {
+                      let px = CGFloat(x) * tileSize
+                      path.move(to: CGPoint(x: px, y: 0))
+                      path.addLine(to: CGPoint(x: px, y: totalH))
+                  }
+                  for y in 0...level.height {
+                      let py = CGFloat(y) * tileSize
+                      path.move(to: CGPoint(x: 0, y: py))
+                      path.addLine(to: CGPoint(x: totalW, y: py))
+                  }
+                  let shape = SKShapeNode(path: path)
+                  shape.strokeColor = UIColor(white: 1.0, alpha: 0.16)
+                  shape.lineWidth = 0.75
+                  shape.zPosition = 50
+                  gridNode.addChild(shape)
+              }
+
+              private func buildTilesAndEntities() {
+                  var foundStart = false
+                  goalX = CGFloat(level.width - 4) * tileSize
+
+                  for y in 0..<level.height {
+                      for x in 0..<level.width {
+                          let tile = level.tile(at: x, y: y)
+                          if tile == .empty { continue }
+                          let pos = tileCenter(x: x, y: y)
+
+                          if mode == .play {
+                              switch tile {
+                              case .playerStart:
+                                  foundStart = true
+                                  spawnPlayer(at: pos)
+                                  continue
+                              case .goomba:
+                                  spawnEnemy(isKoopa: false, at: pos)
+                                  continue
+                              case .koopa:
+                                  spawnEnemy(isKoopa: true, at: pos)
+                                  continue
+                              case .movingPlatform:
+                                  spawnMovingPlatform(at: pos)
+                                  continue
+                              case .goalFlag:
+                                  spawnGoalFlag(at: x, y: y)
+                                  continue
+                              default:
+                                  break
+                              }
+                          } else if tile == .goalFlag {
+                              spawnGoalFlag(at: x, y: y)
+                              continue
+                          }
+
+                          let node = SKSpriteNode(texture: PixelSprites.shared.texture(for: tile, theme: level.theme), size: CGSize(width: tileSize, height: tileSize))
+                          node.position = pos
+                          node.zPosition = tile == .coin ? 5 : 10
+                          worldNode.addChild(node)
+                          tileNodes[y * level.width + x] = node
+                      }
+                  }
+
+                  if mode == .play && !foundStart {
+                      spawnPlayer(at: tileCenter(x: 2, y: 3))
+                  }
+              }
+
+              private func spawnPlayer(at pos: CGPoint) {
+                  let node = SKSpriteNode(texture: PixelSprites.shared.marioTexture(isBig: false, frame: 0), size: CGSize(width: tileSize, height: tileSize))
+                  node.position = pos
+                  node.zPosition = 30
+                  worldNode.addChild(node)
+                  playerNode = node
+                  playerPos = pos
+                  playerFacingRight = true
+              }
+
+              private func spawnEnemy(isKoopa: Bool, at pos: CGPoint) {
+                  let tex = isKoopa ? PixelSprites.shared.koopaTexture(isShell: false) : PixelSprites.shared.goombaTexture(squished: false)
+                  let node = SKSpriteNode(texture: tex, size: CGSize(width: tileSize, height: tileSize))
+                  node.position = pos
+                  node.zPosition = 25
+                  worldNode.addChild(node)
+                  let entity = EnemyEntity(
+                      id: nextEntityId,
+                      isKoopa: isKoopa,
+                      node: node,
+                      pos: pos,
+                      vel: CGVector(dx: -75, dy: 0),
+                      active: false,
+                      alive: true,
+                      isShell: false,
+                      shellMoving: false
+                  )
+                  nextEntityId += 1
+                  enemies.append(entity)
+              }
+
+              private func spawnMovingPlatform(at pos: CGPoint) {
+                  let width = tileSize * 2.5
+                  let tex = PixelSprites.shared.texture(for: .movingPlatform, theme: level.theme)
+                  let node = SKSpriteNode(texture: tex, size: CGSize(width: width, height: tileSize * 0.55))
+                  node.position = pos
+                  node.zPosition = 15
+                  worldNode.addChild(node)
+                  platforms.append(PlatformEntity(node: node, originX: pos.x, y: pos.y, phase: 0, prevX: pos.x, currentX: pos.x))
+              }
+
+              private func spawnGoalFlag(at gx: Int, y gy: Int) {
+                  let basePos = tileCenter(x: gx, y: gy)
+                  goalX = basePos.x
+                  let poleHeight = tileSize * 6
+                  let pole = SKSpriteNode(color: UIColor(white: 0.94, alpha: 1), size: CGSize(width: 6, height: poleHeight))
+                  pole.position = CGPoint(x: basePos.x, y: basePos.y - tileSize / 2 + poleHeight / 2)
+                  pole.zPosition = 8
+                  worldNode.addChild(pole)
+
+                  let orb = SKShapeNode(circleOfRadius: 7)
+                  orb.fillColor = UIColor(red: 1.0, green: 0.84, blue: 0.14, alpha: 1)
+                  orb.strokeColor = .clear
+                  orb.position = CGPoint(x: basePos.x, y: basePos.y - tileSize / 2 + poleHeight + 4)
+                  orb.zPosition = 9
+                  worldNode.addChild(orb)
+
+                  let flag = SKSpriteNode(color: UIColor(red: 0.16, green: 0.82, blue: 0.28, alpha: 1), size: CGSize(width: 28, height: 20))
+                  flag.position = CGPoint(x: basePos.x - 16, y: basePos.y - tileSize / 2 + poleHeight - 16)
+                  flag.zPosition = 9
+                  worldNode.addChild(flag)
+                  flagNode = flag
+              }
+
+              private func tileCenter(x: Int, y: Int) -> CGPoint {
+                  CGPoint(x: CGFloat(x) * tileSize + tileSize / 2, y: CGFloat(y) * tileSize + tileSize / 2)
+              }
+
+              private func gridCoord(for worldPoint: CGPoint) -> (Int, Int) {
+                  (Int(floor(worldPoint.x / tileSize)), Int(floor(worldPoint.y / tileSize)))
+              }
+
+              // MARK: - Editor Touches
+              override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  guard mode == .edit, let touch = touches.first, let ctrl = controller else { return }
+                  let loc = touch.location(in: self)
+                  lastPaintedGrid = nil
+                  if ctrl.editTool == .pan {
+                      lastPanPoint = touch.location(in: view)
+                  } else {
+                      ctrl.pushUndoSnapshot()
+                      applyEdit(at: loc, tool: ctrl.editTool, tile: ctrl.selectedTile)
+                  }
+              }
+
+              override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  guard mode == .edit, let touch = touches.first, let ctrl = controller else { return }
+                  if ctrl.editTool == .pan {
+                      let pt = touch.location(in: view)
+                      if let last = lastPanPoint {
+                          let dx = pt.x - last.x
+                          camNode.position.x -= dx * 1.15
+                          clampCamera()
+                          syncCameraProgress()
+                      }
+                      lastPanPoint = pt
+                  } else {
+                      let loc = touch.location(in: self)
+                      applyEdit(at: loc, tool: ctrl.editTool, tile: ctrl.selectedTile)
+                  }
+              }
+
+              override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  lastPanPoint = nil
+                  lastPaintedGrid = nil
+              }
+
+              private func applyEdit(at worldPoint: CGPoint, tool: EditTool, tile: TileType) {
+                  let (gx, gy) = gridCoord(for: worldPoint)
+                  guard gx >= 0, gx < level.width, gy >= 0, gy < level.height else { return }
+                  if let last = lastPaintedGrid, last.0 == gx && last.1 == gy { return }
+                  lastPaintedGrid = (gx, gy)
+
+                  let target: TileType = (tool == .erase) ? .empty : tile
+                  if level.tile(at: gx, y: gy) == target { return }
+
+                  level.setTile(target, at: gx, y: gy)
+                  controller?.currentLevel = level
+
+                  if target == .empty {
+                      SoundEngine.shared.play(.erase)
+                  } else {
+                      SoundEngine.shared.play(.place)
+                  }
+                  rebuildScene()
+              }
+
+              // MARK: - Play Loop
+              override func update(_ currentTime: TimeInterval) {
+                  guard mode == .play, playActive else { return }
+                  if lastUpdateTime == 0 {
+                      lastUpdateTime = currentTime
+                      return
+                  }
+                  let rawDt = min(currentTime - lastUpdateTime, 1.0 / 30.0)
+                  lastUpdateTime = currentTime
+
+                  // Countdown timer
+                  levelClock += rawDt
+                  let remaining = max(0, 300 - Int(levelClock))
+                  if let ctrl = controller, ctrl.timeRemaining != remaining {
+                      DispatchQueue.main.async {
+                          ctrl.timeRemaining = remaining
+                      }
+                      if remaining == 0 {
+                          triggerDeath()
+                          return
+                      }
+                  }
+
+                  // Substep physics for rock-solid collision
+                  let steps = 2
+                  let dt = rawDt / Double(steps)
+                  for _ in 0..<steps {
+                      stepPlatforms(dt: dt)
+                      stepPlayer(dt: dt)
+                      stepMushrooms(dt: dt)
+                      stepEnemies(dt: dt)
+                  }
+
+                  updateCameraFollow()
+              }
+
+              private func stepPlatforms(dt: TimeInterval) {
+                  for i in platforms.indices {
+                      platforms[i].prevX = platforms[i].currentX
+                      platforms[i].phase += CGFloat(dt) * 1.6
+                      let newX = platforms[i].originX + sin(platforms[i].phase) * tileSize * 2.2
+                      platforms[i].currentX = newX
+                      platforms[i].node.position.x = newX
+                  }
+              }
+
+              private func stepPlayer(dt: TimeInterval) {
+                  guard let ctrl = controller, let pNode = playerNode else { return }
+                  let input = ctrl.controlInput
+                  let dtCG = CGFloat(dt)
+
+                  if invulnerableTimer > 0 {
+                      invulnerableTimer = max(0, invulnerableTimer - dt)
+                      pNode.alpha = (Int(invulnerableTimer * 16) % 2 == 0) ? 0.4 : 1.0
+                  } else {
+                      pNode.alpha = 1.0
+                  }
+
+                  if input.jumpBufferedTime > 0 {
+                      input.jumpBufferedTime = max(0, input.jumpBufferedTime - dt)
+                  }
+                  if isOnGround {
+                      coyoteTimer = 0.10
+                  } else {
+                      coyoteTimer = max(0, coyoteTimer - dt)
+                  }
+
+                  // Horizontal movement
+                  let maxSpeed: CGFloat = input.run ? 290 : 210
+                  let accel: CGFloat = isOnGround ? 1450 : 950
+                  let friction: CGFloat = isOnGround ? 1300 : 220
+
+                  if input.left && !input.right {
+                      playerVel.dx = max(-maxSpeed, playerVel.dx - accel * dtCG)
+                      playerFacingRight = false
+                  } else if input.right && !input.left {
+                      playerVel.dx = min(maxSpeed, playerVel.dx + accel * dtCG)
+                      playerFacingRight = true
+                  } else {
+                      if abs(playerVel.dx) <= friction * dtCG {
+                          playerVel.dx = 0
+                      } else {
+                          playerVel.dx -= (playerVel.dx > 0 ? 1 : -1) * friction * dtCG
+                      }
+                  }
+
+                  // Jump with coyote time & jump buffer
+                  if input.jumpBufferedTime > 0 && coyoteTimer > 0 {
+                      playerVel.dy = input.run ? 545 : 510
+                      isOnGround = false
+                      coyoteTimer = 0
+                      input.jumpBufferedTime = 0
+                      SoundEngine.shared.play(.jump)
+                  }
+
+                  // Variable jump height
+                  if !input.jump && playerVel.dy > 200 {
+                      playerVel.dy *= 0.85
+                  }
+
+                  // Gravity
+                  playerVel.dy = max(-680, playerVel.dy - 1420 * dtCG)
+
+                  let halfW: CGFloat = 11
+                  let halfH: CGFloat = isBigMario ? 20 : 14
+
+                  // Move X & resolve solid tiles
+                  playerPos.x += playerVel.dx * dtCG
+                  playerPos.x = max(halfW, min(CGFloat(level.width) * tileSize - halfW, playerPos.x))
+                  resolvePlayerHorizontal(halfW: halfW, halfH: halfH)
+
+                  // Move Y & resolve solid tiles
+                  let prevBottom = playerPos.y - halfH
+                  playerPos.y += playerVel.dy * dtCG
+                  isOnGround = false
+                  resolvePlayerVertical(halfW: halfW, halfH: halfH)
+
+                  // Moving platforms collision (one-way top)
+                  if playerVel.dy <= 0 {
+                      let newBottom = playerPos.y - halfH
+                      for plat in platforms {
+                          let platHalfW = tileSize * 1.25
+                          let platTop = plat.y + tileSize * 0.275
+                          if abs(playerPos.x - plat.currentX) <= platHalfW + halfW - 3 &&
+                             prevBottom >= platTop - 6 && newBottom <= platTop + 2 {
+                              playerPos.y = platTop + halfH
+                              playerVel.dy = 0
+                              isOnGround = true
+                              playerPos.x += (plat.currentX - plat.prevX)
+                          }
+                      }
+                  }
+
+                  // Collect coins & check spikes
+                  checkPlayerTileTriggers(halfW: halfW, halfH: halfH)
+
+                  // Pit death
+                  if playerPos.y < -48 {
+                      triggerDeath()
+                      return
+                  }
+
+                  // Goal flag check
+                  if playerPos.x >= goalX - 10 && playerPos.x <= goalX + 20 {
+                      triggerWin()
+                      return
+                  }
+
+                  // Update sprite transform & animation
+                  pNode.position = playerPos
+                  pNode.size = CGSize(width: tileSize, height: isBigMario ? tileSize * 1.35 : tileSize)
+                  pNode.xScale = playerFacingRight ? 1 : -1
+                  if abs(playerVel.dx) > 20 && isOnGround {
+                      animTimer += dt
+                      if animTimer > 0.12 {
+                          animTimer = 0
+                          walkFrame = (walkFrame + 1) % 2
+                      }
+                  } else {
+                      walkFrame = 0
+                  }
+                  pNode.texture = PixelSprites.shared.marioTexture(isBig: isBigMario, frame: walkFrame)
+              }
+
+              private func resolvePlayerHorizontal(halfW: CGFloat, halfH: CGFloat) {
+                  let minY = Int(floor((playerPos.y - halfH + 3) / tileSize))
+                  let maxY = Int(floor((playerPos.y + halfH - 3) / tileSize))
+
+                  if playerVel.dx > 0 {
+                      let gx = Int(floor((playerPos.x + halfW) / tileSize))
+                      for gy in minY...maxY where isSolidAt(gx, gy) {
+                          playerPos.x = CGFloat(gx) * tileSize - halfW - 0.01
+                          playerVel.dx = 0
+                          break
+                      }
+                  } else if playerVel.dx < 0 {
+                      let gx = Int(floor((playerPos.x - halfW) / tileSize))
+                      for gy in minY...maxY where isSolidAt(gx, gy) {
+                          playerPos.x = CGFloat(gx + 1) * tileSize + halfW + 0.01
+                          playerVel.dx = 0
+                          break
+                      }
+                  }
+              }
+
+              private func resolvePlayerVertical(halfW: CGFloat, halfH: CGFloat) {
+                  let minX = Int(floor((playerPos.x - halfW + 3) / tileSize))
+                  let maxX = Int(floor((playerPos.x + halfW - 3) / tileSize))
+
+                  if playerVel.dy <= 0 {
+                      let gy = Int(floor((playerPos.y - halfH) / tileSize))
+                      for gx in minX...maxX where isSolidAt(gx, gy) {
+                          playerPos.y = CGFloat(gy + 1) * tileSize + halfH
+                          if level.tile(at: gx, y: gy) == .spring {
+                              playerVel.dy = 680
+                              isOnGround = false
+                              SoundEngine.shared.play(.spring)
+                          } else {
+                              playerVel.dy = 0
+                              isOnGround = true
+                          }
+                          break
+                      }
+                  } else if playerVel.dy > 0 {
+                      let gy = Int(floor((playerPos.y + halfH) / tileSize))
+                      for gx in minX...maxX where isSolidAt(gx, gy) {
+                          playerPos.y = CGFloat(gy) * tileSize - halfH - 0.01
+                          playerVel.dy = -40
+                          hitBlockFromBelow(gx: gx, gy: gy)
+                          break
+                      }
+                  }
+              }
+
+              private func hitBlockFromBelow(gx: Int, gy: Int) {
+                  let key = gy * level.width + gx
+                  let tile = level.tile(at: gx, y: gy)
+                  guard let node = tileNodes[key] else { return }
+
+                  // Defeat enemies standing on bumped block
+                  let blockTop = CGFloat(gy + 1) * tileSize
+                  let blockCenterX = CGFloat(gx) * tileSize + tileSize / 2
+                  for i in enemies.indices where enemies[i].alive {
+                      if abs(enemies[i].pos.x - blockCenterX) < tileSize &&
+                         abs(enemies[i].pos.y - (blockTop + tileSize / 2)) < tileSize {
+                          enemies[i].alive = false
+                          enemies[i].node.removeFromParent()
+                          addScore(100)
+                          SoundEngine.shared.play(.stomp)
+                      }
+                  }
+
+                  let bumpAnim = SKAction.sequence([
+                      SKAction.moveBy(x: 0, y: 7, duration: 0.06),
+                      SKAction.moveBy(x: 0, y: -7, duration: 0.06)
+                  ])
+
+                  switch tile {
+                  case .questionCoin:
+                      if usedBlocks.contains(key) {
+                          SoundEngine.shared.play(.bump)
+                          return
+                      }
+                      usedBlocks.insert(key)
+                      node.texture = PixelSprites.shared.usedBlockTexture(theme: level.theme)
+                      node.run(bumpAnim)
+                      spawnCoinPop(at: CGPoint(x: node.position.x, y: node.position.y + tileSize))
+                      addCoin()
+                      addScore(200)
+                      SoundEngine.shared.play(.coin)
+
+                  case .questionMushroom:
+                      if usedBlocks.contains(key) {
+                          SoundEngine.shared.play(.bump)
+                          return
+                      }
+                      usedBlocks.insert(key)
+                      node.texture = PixelSprites.shared.usedBlockTexture(theme: level.theme)
+                      node.run(bumpAnim)
+                      spawnMushroom(at: CGPoint(x: node.position.x, y: node.position.y + tileSize))
+                      SoundEngine.shared.play(.powerUpAppear)
+
+                  case .brick:
+                      if isBigMario {
+                          level.setTile(.empty, at: gx, y: gy)
+                          node.removeFromParent()
+                          tileNodes.removeValue(forKey: key)
+                          spawnBrickShards(at: node.position)
+                          addScore(50)
+                          SoundEngine.shared.play(.breakBrick)
+                      } else {
+                          node.run(bumpAnim)
+                          SoundEngine.shared.play(.bump)
+                      }
+
+                  default:
+                      SoundEngine.shared.play(.bump)
+                  }
+              }
+
+              private func spawnCoinPop(at pos: CGPoint) {
+                  let coin = SKSpriteNode(texture: PixelSprites.shared.texture(for: .coin, theme: level.theme), size: CGSize(width: 24, height: 24))
+                  coin.position = pos
+                  coin.zPosition = 40
+                  worldNode.addChild(coin)
+                  let anim = SKAction.sequence([
+                      SKAction.moveBy(x: 0, y: 38, duration: 0.16),
+                      SKAction.fadeOut(withDuration: 0.12),
+                      SKAction.removeFromParent()
+                  ])
+                  coin.run(anim)
+              }
+
+              private func spawnBrickShards(at pos: CGPoint) {
+                  for dx in [-1.0, 1.0] {
+                      for dy in [1.0, 0.5] {
+                          let shard = SKSpriteNode(color: UIColor(red: 0.80, green: 0.34, blue: 0.16, alpha: 1), size: CGSize(width: 10, height: 10))
+                          shard.position = pos
+                          shard.zPosition = 40
+                          worldNode.addChild(shard)
+                          let path = SKAction.group([
+                              SKAction.moveBy(x: CGFloat(dx * 55), y: CGFloat(dy * 65 - 110), duration: 0.42),
+                              SKAction.rotate(byAngle: CGFloat(dx * 6), duration: 0.42),
+                              SKAction.fadeOut(withDuration: 0.42)
+                          ])
+                          shard.run(SKAction.sequence([path, SKAction.removeFromParent()]))
+                      }
+                  }
+              }
+
+              private func spawnMushroom(at pos: CGPoint) {
+                  let node = SKSpriteNode(texture: PixelSprites.shared.mushroomTexture(), size: CGSize(width: tileSize * 0.9, height: tileSize * 0.9))
+                  node.position = pos
+                  node.zPosition = 22
+                  worldNode.addChild(node)
+                  mushrooms.append(MushroomEntity(node: node, pos: pos, vel: CGVector(dx: 95, dy: 80), alive: true))
+              }
+
+              private func stepMushrooms(dt: TimeInterval) {
+                  let dtCG = CGFloat(dt)
+                  for i in mushrooms.indices where mushrooms[i].alive {
+                      mushrooms[i].vel.dy = max(-520, mushrooms[i].vel.dy - 1200 * dtCG)
+                      mushrooms[i].pos.x += mushrooms[i].vel.dx * dtCG
+                      let gxX = Int(floor((mushrooms[i].pos.x + (mushrooms[i].vel.dx > 0 ? 12 : -12)) / tileSize))
+                      let gyX = Int(floor(mushrooms[i].pos.y / tileSize))
+                      if isSolidAt(gxX, gyX) {
+                          mushrooms[i].vel.dx = -mushrooms[i].vel.dx
+                      }
+                      mushrooms[i].pos.y += mushrooms[i].vel.dy * dtCG
+                      let gxY = Int(floor(mushrooms[i].pos.x / tileSize))
+                      let gyY = Int(floor((mushrooms[i].pos.y - 13) / tileSize))
+                      if isSolidAt(gxY, gyY) && mushrooms[i].vel.dy <= 0 {
+                          mushrooms[i].pos.y = CGFloat(gyY + 1) * tileSize + 13
+                          mushrooms[i].vel.dy = 0
+                      }
+                      mushrooms[i].node.position = mushrooms[i].pos
+
+                      if hypot(mushrooms[i].pos.x - playerPos.x, mushrooms[i].pos.y - playerPos.y) < tileSize * 0.9 {
+                          mushrooms[i].alive = false
+                          mushrooms[i].node.removeFromParent()
+                          isBigMario = true
+                          addScore(1000)
+                          SoundEngine.shared.play(.powerUp)
+                      }
+                  }
+              }
+
+              private func stepEnemies(dt: TimeInterval) {
+                  let dtCG = CGFloat(dt)
+                  let halfH: CGFloat = isBigMario ? 20 : 14
+
+                  for i in enemies.indices where enemies[i].alive {
+                      if !enemies[i].active {
+                          if abs(enemies[i].pos.x - camNode.position.x) < size.width * 0.72 {
+                              enemies[i].active = true
+                          } else {
+                              continue
+                          }
+                      }
+
+                      if !enemies[i].isShell || enemies[i].shellMoving {
+                          enemies[i].pos.x += enemies[i].vel.dx * dtCG
+                          let dir: CGFloat = enemies[i].vel.dx >= 0 ? 1 : -1
+                          let checkX = Int(floor((enemies[i].pos.x + dir * 13) / tileSize))
+                          let checkY = Int(floor(enemies[i].pos.y / tileSize))
+                          if isSolidAt(checkX, checkY) || enemies[i].pos.x < 16 {
+                              enemies[i].vel.dx = -enemies[i].vel.dx
+                          }
+                      }
+
+                      enemies[i].vel.dy = max(-600, enemies[i].vel.dy - 1300 * dtCG)
+                      enemies[i].pos.y += enemies[i].vel.dy * dtCG
+                      let gx = Int(floor(enemies[i].pos.x / tileSize))
+                      let gy = Int(floor((enemies[i].pos.y - 14) / tileSize))
+                      if isSolidAt(gx, gy) && enemies[i].vel.dy <= 0 {
+                          enemies[i].pos.y = CGFloat(gy + 1) * tileSize + 14
+                          enemies[i].vel.dy = 0
+                      }
+
+                      if enemies[i].pos.y < -60 {
+                          enemies[i].alive = false
+                          enemies[i].node.removeFromParent()
+                          continue
+                      }
+
+                      enemies[i].node.position = enemies[i].pos
+                      enemies[i].node.xScale = enemies[i].vel.dx > 0 ? -1 : 1
+
+                      // Moving shell knocks out other enemies
+                      if enemies[i].isShell && enemies[i].shellMoving {
+                          for j in enemies.indices where j != i && enemies[j].alive {
+                              if hypot(enemies[i].pos.x - enemies[j].pos.x, enemies[i].pos.y - enemies[j].pos.y) < tileSize * 0.85 {
+                                  enemies[j].alive = false
+                                  enemies[j].node.removeFromParent()
+                                  addScore(200)
+                                  SoundEngine.shared.play(.stomp)
+                              }
+                          }
+                      }
+
+                      // Player vs Enemy collision
+                      let dx = abs(playerPos.x - enemies[i].pos.x)
+                      let dy = abs(playerPos.y - enemies[i].pos.y)
+                      if dx < 22 && dy < (halfH + 12) {
+                          let stomping = playerVel.dy < 0 && (playerPos.y - halfH) > (enemies[i].pos.y - 4)
+                          if stomping {
+                              playerVel.dy = 390
+                              SoundEngine.shared.play(.stomp)
+                              if enemies[i].isKoopa && !enemies[i].isShell {
+                                  enemies[i].isShell = true
+                                  enemies[i].shellMoving = false
+                                  enemies[i].vel.dx = 0
+                                  enemies[i].node.texture = PixelSprites.shared.koopaTexture(isShell: true)
+                                  addScore(100)
+                              } else if enemies[i].isKoopa && enemies[i].isShell {
+                                  enemies[i].shellMoving = !enemies[i].shellMoving
+                                  enemies[i].vel.dx = enemies[i].shellMoving ? (playerPos.x < enemies[i].pos.x ? 300 : -300) : 0
+                              } else {
+                                  enemies[i].alive = false
+                                  enemies[i].node.texture = PixelSprites.shared.goombaTexture(squished: true)
+                                  let nodeToRemove = enemies[i].node
+                                  nodeToRemove.run(SKAction.sequence([
+                                      SKAction.wait(forDuration: 0.25),
+                                      SKAction.fadeOut(withDuration: 0.15),
+                                      SKAction.removeFromParent()
+                                  ]))
+                                  addScore(100)
+                              }
+                          } else if enemies[i].isShell && !enemies[i].shellMoving {
+                              // Kick stationary shell
+                              enemies[i].shellMoving = true
+                              enemies[i].vel.dx = (playerPos.x < enemies[i].pos.x) ? 310 : -310
+                              enemies[i].pos.x += (playerPos.x < enemies[i].pos.x) ? 14 : -14
+                              SoundEngine.shared.play(.stomp)
+                          } else {
+                              damagePlayer()
+                          }
+                      }
+                  }
+              }
+
+              private func checkPlayerTileTriggers(halfW: CGFloat, halfH: CGFloat) {
+                  let minX = Int(floor((playerPos.x - halfW) / tileSize))
+                  let maxX = Int(floor((playerPos.x + halfW) / tileSize))
+                  let minY = Int(floor((playerPos.y - halfH) / tileSize))
+                  let maxY = Int(floor((playerPos.y + halfH) / tileSize))
+
+                  for gy in minY...maxY {
+                      for gx in minX...maxX {
+                          let tile = level.tile(at: gx, y: gy)
+                          if tile == .coin {
+                              let key = gy * level.width + gx
+                              if let node = tileNodes[key] {
+                                  node.removeFromParent()
+                                  tileNodes.removeValue(forKey: key)
+                                  level.setTile(.empty, at: gx, y: gy)
+                                  addCoin()
+                                  addScore(100)
+                                  SoundEngine.shared.play(.coin)
+                              }
+                          } else if tile == .spike {
+                              damagePlayer()
+                          }
+                      }
+                  }
+              }
+
+              private func damagePlayer() {
+                  guard invulnerableTimer <= 0, playActive else { return }
+                  if isBigMario {
+                      isBigMario = false
+                      invulnerableTimer = 1.6
+                      playerVel.dy = 260
+                      SoundEngine.shared.play(.hurt)
+                  } else {
+                      triggerDeath()
+                  }
+              }
+
+              private func triggerDeath() {
+                  guard playActive else { return }
+                  playActive = false
+                  SoundEngine.shared.play(.die)
+                  playerNode?.run(SKAction.sequence([
+                      SKAction.moveBy(x: 0, y: 55, duration: 0.22),
+                      SKAction.moveBy(x: 0, y: -260, duration: 0.45)
+                  ]))
+                  DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                      self?.controller?.playState = .dead
+                  }
+              }
+
+              private func triggerWin() {
+                  guard playActive else { return }
+                  playActive = false
+                  SoundEngine.shared.play(.stageClear)
+                  if let ctrl = controller {
+                      let bonus = ctrl.timeRemaining * 10
+                      addScore(bonus)
+                  }
+                  flagNode?.run(SKAction.moveBy(x: 0, y: -tileSize * 4.5, duration: 0.55))
+                  DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+                      self?.controller?.playState = .won
+                  }
+              }
+
+              private func isSolidAt(_ gx: Int, _ gy: Int) -> Bool {
+                  guard gx >= 0, gx < level.width, gy >= 0, gy < level.height else { return false }
+                  return level.tile(at: gx, y: gy).isSolid
+              }
+
+              private func addScore(_ points: Int) {
+                  guard let ctrl = controller else { return }
+                  DispatchQueue.main.async {
+                      ctrl.score += points
+                  }
+              }
+
+              private func addCoin() {
+                  guard let ctrl = controller else { return }
+                  DispatchQueue.main.async {
+                      ctrl.coins += 1
+                  }
+              }
+
+              private func updateCameraFollow() {
+                  let targetX = playerPos.x + tileSize * 2.5
+                  camNode.position.x += (targetX - camNode.position.x) * 0.14
+                  clampCamera()
+                  updateBackgroundParallax()
+              }
+
+              private func clampCamera() {
+                  let worldWidth = CGFloat(level.width) * tileSize
+                  let worldHeight = CGFloat(level.height) * tileSize
+                  let halfW = max(size.width / 2, 100)
+                  let minX = halfW
+                  let maxX = max(minX, worldWidth - halfW)
+                  camNode.position.x = max(minX, min(maxX, camNode.position.x))
+                  camNode.position.y = max(size.height / 2, min(worldHeight - size.height / 2 + 40, worldHeight / 2))
+              }
+
+              private func syncCameraProgress() {
+                  let worldWidth = CGFloat(level.width) * tileSize
+                  let halfW = max(size.width / 2, 100)
+                  let span = max(1, worldWidth - halfW * 2)
+                  let p = Double((camNode.position.x - halfW) / span)
+                  DispatchQueue.main.async { [weak self] in
+                      self?.controller?.cameraProgress = max(0, min(1, p))
+                  }
+              }
+
+              private func updateBackgroundParallax() {
+                  bgNode.position.x = camNode.position.x * 0.25
+              }
+          }
+          EOF
+
+      - name: Generate Swift Sources - Multi-Touch UIKit Gamepad Controls
+        run: |
+          cat << 'EOF' > Sources/TouchControlsView.swift
+          import SwiftUI
+          import UIKit
+          import SpriteKit
+
+          struct SpriteKitContainerView: UIViewRepresentable {
+              let scene: SKScene
+
+              func makeUIView(context: Context) -> SKView {
+                  let view = SKView()
+                  view.ignoresSiblingOrder = true
+                  view.preferredFramesPerSecond = 60
+                  view.presentScene(scene)
+                  return view
+              }
+
+              func updateUIView(_ uiView: SKView, context: Context) {
+                  if uiView.scene !== scene {
+                      uiView.presentScene(scene)
+                  }
+              }
+          }
+
+          struct DPadControlView: UIViewRepresentable {
+              let input: ControlInput
+
+              func makeUIView(context: Context) -> DPadUIView {
+                  let view = DPadUIView()
+                  view.input = input
+                  return view
+              }
+
+              func updateUIView(_ uiView: DPadUIView, context: Context) {
+                  uiView.input = input
+              }
+          }
+
+          final class DPadUIView: UIView {
+              var input: ControlInput?
+              private var leftActive = false
+              private var rightActive = false
+
+              override init(frame: CGRect) {
+                  super.init(frame: frame)
+                  backgroundColor = .clear
+                  isMultipleTouchEnabled = true
+              }
+
+              required init?(coder: NSCoder) { fatalError() }
+
+              override func draw(_ rect: CGRect) {
+                  let pad: CGFloat = 6
+                  let btnW = (rect.width - pad * 3) / 2
+                  let btnH = rect.height - pad * 2
+                  let leftRect = CGRect(x: pad, y: pad, width: btnW, height: btnH)
+                  let rightRect = CGRect(x: pad * 2 + btnW, y: pad, width: btnW, height: btnH)
+
+                  drawButton(leftRect, symbol: "◀", active: leftActive)
+                  drawButton(rightRect, symbol: "▶", active: rightActive)
+              }
+
+              private func drawButton(_ rect: CGRect, symbol: String, active: Bool) {
+                  let path = UIBezierPath(roundedRect: rect, cornerRadius: 16)
+                  UIColor(white: active ? 1.0 : 0.12, alpha: active ? 0.55 : 0.48).setFill()
+                  path.fill()
+                  UIColor(white: 1.0, alpha: 0.45).setStroke()
+                  path.lineWidth = 2
+                  path.stroke()
+
+                  let attrs: [NSAttributedString.Key: Any] = [
+                      .font: UIFont.systemFont(ofSize: 28, weight: .bold),
+                      .foregroundColor: UIColor.white
+                  ]
+                  let str = NSAttributedString(string: symbol, attributes: attrs)
+                  let sz = str.size()
+                  str.draw(at: CGPoint(x: rect.midX - sz.width / 2, y: rect.midY - sz.height / 2))
+              }
+
+              private func updateState(with touches: Set<UITouch>, excluding ended: Set<UITouch> = []) {
+                  let active = touches.subtracting(ended)
+                  var l = false
+                  var r = false
+                  for t in active {
+                      let pt = t.location(in: self)
+                      if pt.x < bounds.midX {
+                          l = true
+                      } else {
+                          r = true
+                      }
+                  }
+                  leftActive = l
+                  rightActive = r
+                  input?.left = l
+                  input?.right = r
+                  setNeedsDisplay()
+              }
+
+              override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  updateState(with: event?.touches(for: self) ?? touches)
+              }
+
+              override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  updateState(with: event?.touches(for: self) ?? touches)
+              }
+
+              override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  updateState(with: event?.touches(for: self) ?? [], excluding: touches)
+              }
+
+              override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  updateState(with: [], excluding: touches)
+              }
+          }
+
+          struct ActionButtonsView: UIViewRepresentable {
+              let input: ControlInput
+
+              func makeUIView(context: Context) -> ActionButtonsUIView {
+                  let view = ActionButtonsUIView()
+                  view.input = input
+                  return view
+              }
+
+              func updateUIView(_ uiView: ActionButtonsUIView, context: Context) {
+                  uiView.input = input
+              }
+          }
+
+          final class ActionButtonsUIView: UIView {
+              var input: ControlInput?
+              private var runActive = false
+              private var jumpActive = false
+
+              override init(frame: CGRect) {
+                  super.init(frame: frame)
+                  backgroundColor = .clear
+                  isMultipleTouchEnabled = true
+              }
+
+              required init?(coder: NSCoder) { fatalError() }
+
+              override func draw(_ rect: CGRect) {
+                  let size = min(rect.height - 12, (rect.width - 24) / 2)
+                  let bRect = CGRect(x: 6, y: rect.height - size - 6, width: size, height: size)
+                  let aRect = CGRect(x: rect.width - size - 6, y: 6, width: size, height: size)
+
+                  drawCircleButton(bRect, label: "B", sub: "冲刺", color: UIColor(red: 0.95, green: 0.65, blue: 0.12, alpha: 1), active: runActive)
+                  drawCircleButton(aRect, label: "A", sub: "跳跃", color: UIColor(red: 0.90, green: 0.22, blue: 0.20, alpha: 1), active: jumpActive)
+              }
+
+              private func drawCircleButton(_ rect: CGRect, label: String, sub: String, color: UIColor, active: Bool) {
+                  let path = UIBezierPath(ovalIn: rect)
+                  color.withAlphaComponent(active ? 0.90 : 0.58).setFill()
+                  path.fill()
+                  UIColor(white: 1.0, alpha: 0.65).setStroke()
+                  path.lineWidth = 2.5
+                  path.stroke()
+
+                  let attrs: [NSAttributedString.Key: Any] = [
+                      .font: UIFont.systemFont(ofSize: 22, weight: .heavy),
+                      .foregroundColor: UIColor.white
+                  ]
+                  let str = NSAttributedString(string: label, attributes: attrs)
+                  let sz = str.size()
+                  str.draw(at: CGPoint(x: rect.midX - sz.width / 2, y: rect.midY - sz.height / 2 - 6))
+
+                  let subAttrs: [NSAttributedString.Key: Any] = [
+                      .font: UIFont.systemFont(ofSize: 10, weight: .bold),
+                      .foregroundColor: UIColor(white: 1.0, alpha: 0.9)
+                  ]
+                  let subStr = NSAttributedString(string: sub, attributes: subAttrs)
+                  let ssz = subStr.size()
+                  subStr.draw(at: CGPoint(x: rect.midX - ssz.width / 2, y: rect.midY + 8))
+              }
+
+              private func updateState(with touches: Set<UITouch>, excluding ended: Set<UITouch> = []) {
+                  let active = touches.subtracting(ended)
+                  var runNow = false
+                  var jumpNow = false
+                  for t in active {
+                      let pt = t.location(in: self)
+                      if pt.x < bounds.midX {
+                          runNow = true
+                      } else {
+                          jumpNow = true
+                      }
+                  }
+                  if jumpNow && !jumpActive {
+                      input?.jumpBufferedTime = 0.13
+                  }
+                  runActive = runNow
+                  jumpActive = jumpNow
+                  input?.run = runNow
+                  input?.jump = jumpNow
+                  setNeedsDisplay()
+              }
+
+              override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  updateState(with: event?.touches(for: self) ?? touches)
+              }
+
+              override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  updateState(with: event?.touches(for: self) ?? touches)
+              }
+
+              override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  updateState(with: event?.touches(for: self) ?? [], excluding: touches)
+              }
+
+              override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+                  updateState(with: [], excluding: touches)
+              }
+          }
+          EOF
+
+      - name: Generate Swift Sources - SwiftUI Interface & App Entry
+        run: |
+          cat << 'EOF' > Sources/ContentView.swift
+          import SwiftUI
+          import SpriteKit
+          import UIKit
+
+          struct ContentView: View {
+              @StateObject private var controller = GameController()
+              @State private var showLevelsSheet = false
+              @State private var showShareSheet = false
+              @State private var toastText: String?
+
+              var body: some View {
+                  ZStack {
+                      SpriteKitContainerView(scene: controller.scene)
+                          .ignoresSafeArea()
+
+                      if controller.mode == .edit {
+                          editorOverlay
+                      } else {
+                          playOverlay
+                      }
+
+                      if let toast = toastText {
+                          VStack {
+                              Spacer()
+                              Text(toast)
+                                  .font(.system(size: 14, weight: .bold))
+                                  .foregroundColor(.white)
+                                  .padding(.horizontal, 16)
+                                  .padding(.vertical, 8)
+                                  .background(Color.black.opacity(0.78))
+                                  .cornerRadius(20)
+                                  .padding(.bottom, 54)
+                          }
+                          .transition(.opacity)
+                      }
+                  }
+                  .statusBar(hidden: true)
+                  .sheet(isPresented: $showLevelsSheet) {
+                      LevelManagerSheet(controller: controller, isPresented: $showLevelsSheet)
+                  }
+                  .sheet(isPresented: $showShareSheet) {
+                      ShareCodeSheet(controller: controller, isPresented: $showShareSheet, showToast: showToast)
+                  }
+              }
+
+              private var editorOverlay: some View {
+                  VStack(spacing: 6) {
+                      // Top Bar
+                      HStack(spacing: 8) {
+                          Button(action: { showLevelsSheet = true }) {
+                              Label(controller.currentLevel.name, systemImage: "folder.fill")
+                                  .font(.system(size: 13, weight: .bold))
+                                  .padding(.horizontal, 10)
+                                  .padding(.vertical, 6)
+                                  .background(Color.black.opacity(0.65))
+                                  .foregroundColor(.white)
+                                  .cornerRadius(10)
+                          }
+
+                          // Theme Picker
+                          Menu {
+                              ForEach(LevelTheme.allCases) { theme in
+                                  Button(theme.displayName) {
+                                      controller.setTheme(theme)
+                                  }
+                              }
+                          } label: {
+                              Label(controller.currentLevel.theme.displayName, systemImage: "paintpalette.fill")
+                                  .font(.system(size: 13, weight: .bold))
+                                  .padding(.horizontal, 10)
+                                  .padding(.vertical, 6)
+                                  .background(Color.indigo.opacity(0.85))
+                                  .foregroundColor(.white)
+                                  .cornerRadius(10)
+                          }
+
+                          // Tool Switcher
+                          HStack(spacing: 4) {
+                              ForEach(EditTool.allCases) { tool in
+                                  Button(action: { controller.editTool = tool }) {
+                                      HStack(spacing: 3) {
+                                          Image(systemName: tool.icon)
+                                          Text(tool.title)
+                                      }
+                                      .font(.system(size: 12, weight: .bold))
+                                      .padding(.horizontal, 8)
+                                      .padding(.vertical, 6)
+                                      .background(controller.editTool == tool ? Color.yellow : Color.black.opacity(0.55))
+                                      .foregroundColor(controller.editTool == tool ? .black : .white)
+                                      .cornerRadius(8)
+                                  }
+                              }
+                          }
+
+                          Spacer()
+
+                          Button(action: { controller.undo() }) {
+                              Image(systemName: "arrow.uturn.backward")
+                                  .font(.system(size: 14, weight: .bold))
+                                  .padding(7)
+                                  .background(Color.black.opacity(0.6))
+                                  .foregroundColor(controller.canUndo ? .white : .gray)
+                                  .cornerRadius(8)
+                          }
+                          .disabled(!controller.canUndo)
+
+                          Button(action: {
+                              controller.saveCurrentLevel()
+                              showToast("已保存关卡「\(controller.currentLevel.name)」")
+                          }) {
+                              Image(systemName: "square.and.arrow.down.fill")
+                                  .font(.system(size: 14, weight: .bold))
+                                  .padding(7)
+                                  .background(Color.blue.opacity(0.85))
+                                  .foregroundColor(.white)
+                                  .cornerRadius(8)
+                          }
+
+                          Button(action: { showShareSheet = true }) {
+                              Image(systemName: "square.and.arrow.up")
+                                  .font(.system(size: 14, weight: .bold))
+                                  .padding(7)
+                                  .background(Color.purple.opacity(0.85))
+                                  .foregroundColor(.white)
+                                  .cornerRadius(8)
+                          }
+
+                          Button(action: { controller.isMuted.toggle() }) {
+                              Image(systemName: controller.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                  .font(.system(size: 14, weight: .bold))
+                                  .padding(7)
+                                  .background(Color.black.opacity(0.6))
+                                  .foregroundColor(.white)
+                                  .cornerRadius(8)
+                          }
+
+                          Button(action: { controller.startPlay() }) {
+                              Label("试玩", systemImage: "play.fill")
+                                  .font(.system(size: 14, weight: .heavy))
+                                  .padding(.horizontal, 14)
+                                  .padding(.vertical, 7)
+                                  .background(Color.green)
+                                  .foregroundColor(.white)
+                                  .cornerRadius(10)
+                          }
+                      }
+                      .padding(.horizontal, 14)
+                      .padding(.top, 8)
+
+                      // Tile Palette Bar
+                      ScrollView(.horizontal, showsIndicators: false) {
+                          HStack(spacing: 6) {
+                              ForEach(TileType.paletteItems) { tile in
+                                  Button(action: {
+                                      controller.selectedTile = tile
+                                      controller.editTool = .draw
+                                  }) {
+                                      VStack(spacing: 2) {
+                                          TileBadgeIcon(tile: tile)
+                                          Text(tile.displayName)
+                                              .font(.system(size: 10, weight: .bold))
+                                              .foregroundColor(.white)
+                                      }
+                                      .frame(width: 48, height: 44)
+                                      .background(
+                                          RoundedRectangle(cornerRadius: 8)
+                                              .fill(controller.selectedTile == tile && controller.editTool == .draw
+                                                    ? Color.orange.opacity(0.9)
+                                                    : Color.black.opacity(0.55))
+                                      )
+                                      .overlay(
+                                          RoundedRectangle(cornerRadius: 8)
+                                              .stroke(controller.selectedTile == tile && controller.editTool == .draw ? Color.yellow : Color.clear, lineWidth: 2)
+                                      )
+                                  }
+                              }
+                          }
+                          .padding(.horizontal, 14)
+                      }
+
+                      Spacer()
+
+                      // Bottom Camera Scrubber
+                      HStack(spacing: 10) {
+                          Text("地图卷轴")
+                              .font(.system(size: 11, weight: .bold))
+                              .foregroundColor(.white)
+                          Slider(
+                              value: Binding(
+                                  get: { controller.cameraProgress },
+                                  set: { controller.setCameraProgress($0) }
+                              ),
+                              in: 0...1
+                          )
+                          .tint(.yellow)
+                          Button("清空") {
+                              controller.clearLevel()
+                              showToast("已重置为空白地形")
+                          }
+                          .font(.system(size: 11, weight: .bold))
+                          .padding(.horizontal, 8)
+                          .padding(.vertical, 4)
+                          .background(Color.red.opacity(0.8))
+                          .foregroundColor(.white)
+                          .cornerRadius(6)
+                      }
+                      .padding(.horizontal, 14)
+                      .padding(.vertical, 6)
+                      .background(Color.black.opacity(0.55))
+                      .cornerRadius(12)
+                      .padding(.horizontal, 16)
+                      .padding(.bottom, 8)
+                  }
+              }
+
+              private var playOverlay: some View {
+                  ZStack {
+                      VStack {
+                          // Play HUD
+                          HStack(spacing: 14) {
+                              HStack(spacing: 14) {
+                                  Label("\(controller.coins)", systemImage: "dollarsign.circle.fill")
+                                      .foregroundColor(.yellow)
+                                  Label("\(controller.score)", systemImage: "star.fill")
+                                      .foregroundColor(.orange)
+                                  Label("\(controller.timeRemaining)s", systemImage: "timer")
+                                      .foregroundColor(.white)
+                              }
+                              .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                              .padding(.horizontal, 12)
+                              .padding(.vertical, 6)
+                              .background(Color.black.opacity(0.6))
+                              .cornerRadius(10)
+
+                              Spacer()
+
+                              Button(action: { controller.restartPlay() }) {
+                                  Label("重来", systemImage: "arrow.clockwise")
+                                      .font(.system(size: 13, weight: .bold))
+                                      .padding(.horizontal, 10)
+                                      .padding(.vertical, 6)
+                                      .background(Color.black.opacity(0.65))
+                                      .foregroundColor(.white)
+                                      .cornerRadius(10)
+                              }
+
+                              Button(action: { controller.stopPlay() }) {
+                                  Label("编辑", systemImage: "pencil")
+                                      .font(.system(size: 13, weight: .heavy))
+                                      .padding(.horizontal, 12)
+                                      .padding(.vertical, 6)
+                                      .background(Color.yellow)
+                                      .foregroundColor(.black)
+                                      .cornerRadius(10)
+                              }
+                          }
+                          .padding(.horizontal, 16)
+                          .padding(.top, 10)
+
+                          Spacer()
+
+                          // Multi-touch Gamepad Controls
+                          HStack {
+                              DPadControlView(input: controller.controlInput)
+                                  .frame(width: 170, height: 76)
+                              Spacer()
+                              ActionButtonsView(input: controller.controlInput)
+                                  .frame(width: 176, height: 96)
+                          }
+                          .padding(.horizontal, 20)
+                          .padding(.bottom, 12)
+                      }
+
+                      // Win / Dead Modal
+                      if controller.playState != .playing {
+                          Color.black.opacity(0.55).ignoresSafeArea()
+                          VStack(spacing: 14) {
+                              Text(controller.playState == .won ? "🎉 恭喜过关！" : "💀 挑战失败")
+                                  .font(.system(size: 28, weight: .heavy))
+                                  .foregroundColor(controller.playState == .won ? .yellow : .red)
+                              Text("得分：\(controller.score)   金币：\(controller.coins)")
+                                  .font(.system(size: 16, weight: .bold))
+                                  .foregroundColor(.white)
+                              HStack(spacing: 14) {
+                                  Button("再玩一次") {
+                                      controller.restartPlay()
+                                  }
+                                  .font(.system(size: 15, weight: .bold))
+                                  .padding(.horizontal, 18)
+                                  .padding(.vertical, 10)
+                                  .background(Color.green)
+                                  .foregroundColor(.white)
+                                  .cornerRadius(12)
+
+                                  Button("返回编辑") {
+                                      controller.stopPlay()
+                                  }
+                                  .font(.system(size: 15, weight: .bold))
+                                  .padding(.horizontal, 18)
+                                  .padding(.vertical, 10)
+                                  .background(Color.yellow)
+                                  .foregroundColor(.black)
+                                  .cornerRadius(12)
+                              }
+                          }
+                          .padding(24)
+                          .background(Color(white: 0.12).opacity(0.95))
+                          .cornerRadius(18)
+                          .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.25), lineWidth: 1.5))
+                      }
+                  }
+              }
+
+              private func showToast(_ text: String) {
+                  withAnimation { toastText = text }
+                  DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                      withAnimation { toastText = nil }
+                  }
+              }
+          }
+
+          struct TileBadgeIcon: View {
+              let tile: TileType
+
+              var body: some View {
+                  RoundedRectangle(cornerRadius: 4)
+                      .fill(badgeColor)
+                      .frame(width: 22, height: 22)
+                      .overlay(
+                          Text(badgeText)
+                              .font(.system(size: 11, weight: .heavy))
+                              .foregroundColor(.white)
+                      )
+              }
+
+              private var badgeColor: Color {
+                  switch tile {
+                  case .ground: return Color(red: 0.25, green: 0.68, blue: 0.26)
+                  case .brick: return Color(red: 0.80, green: 0.34, blue: 0.16)
+                  case .questionCoin: return Color(red: 0.96, green: 0.76, blue: 0.12)
+                  case .questionMushroom: return Color.orange
+                  case .hardBlock: return Color.brown
+                  case .pipe: return Color.green
+                  case .coin: return Color.yellow
+                  case .spike: return Color.gray
+                  case .spring: return Color.red
+                  case .movingPlatform: return Color(red: 0.92, green: 0.54, blue: 0.12)
+                  case .goomba: return Color(red: 0.56, green: 0.28, blue: 0.10)
+                  case .koopa: return Color(red: 0.14, green: 0.66, blue: 0.26)
+                  case .playerStart: return Color.red
+                  case .goalFlag: return Color.mint
+                  case .empty: return Color.clear
+                  }
+              }
+
+              private var badgeText: String {
+                  switch tile {
+                  case .questionCoin: return "?"
+                  case .questionMushroom: return "🍄"
+                  case .coin: return "¢"
+                  case .spike: return "▲"
+                  case .spring: return "⇪"
+                  case .movingPlatform: return "⇄"
+                  case .goomba: return "栗"
+                  case .koopa: return "龟"
+                  case .playerStart: return "M"
+                  case .goalFlag: return "⚑"
+                  default: return ""
+                  }
+              }
+          }
+
+          struct LevelManagerSheet: View {
+              @ObservedObject var controller: GameController
+              @Binding var isPresented: Bool
+              @State private var newLevelName = "我的关卡"
+
+              var body: some View {
+                  NavigationView {
+                      List {
+                          Section("新建关卡") {
+                              HStack {
+                                  TextField("关卡名称", text: $newLevelName)
+                                  Button("创建") {
+                                      let name = newLevelName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                      let blank = BuiltInLevels.blank(name: name.isEmpty ? "我的关卡" : name)
+                                      controller.selectLevel(blank)
+                                      isPresented = false
+                                  }
+                                  .buttonStyle(.borderedProminent)
+                              }
+                          }
+
+                          Section("内置经典关卡") {
+                              ForEach(BuiltInLevels.all) { lvl in
+                                  Button(action: {
+                                      controller.selectLevel(lvl)
+                                      isPresented = false
+                                  }) {
+                                      HStack {
+                                          Text(lvl.name).foregroundColor(.primary)
+                                          Spacer()
+                                          Text(lvl.theme.displayName).font(.caption).foregroundColor(.secondary)
+                                      }
+                                  }
+                              }
+                          }
+
+                          if !controller.store.customLevels.isEmpty {
+                              Section("我保存的关卡") {
+                                  ForEach(controller.store.customLevels) { lvl in
+                                      Button(action: {
+                                          controller.selectLevel(lvl)
+                                          isPresented = false
+                                      }) {
+                                          HStack {
+                                              Text(lvl.name).foregroundColor(.primary)
+                                              Spacer()
+                                              Text(lvl.theme.displayName).font(.caption).foregroundColor(.secondary)
+                                          }
+                                      }
+                                  }
+                                  .onDelete { offsets in
+                                      for idx in offsets {
+                                          let id = controller.store.customLevels[idx].id
+                                          controller.store.deleteLevel(id: id)
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                      .navigationTitle("关卡工坊")
+                      .toolbar {
+                          ToolbarItem(placement: .cancellationAction) {
+                              Button("关闭") { isPresented = false }
+                          }
+                      }
+                  }
+              }
+          }
+
+          struct ShareCodeSheet: View {
+              @ObservedObject var controller: GameController
+              @Binding var isPresented: Bool
+              let showToast: (String) -> Void
+              @State private var importCode = ""
+
+              var body: some View {
+                  NavigationView {
+                      Form {
+                          Section("导出当前关卡码") {
+                              Button("复制关卡码到剪贴板") {
+                                  if let code = controller.currentLevel.encodeToShareCode() {
+                                      UIPasteboard.general.string = code
+                                      showToast("关卡码已复制到剪贴板")
+                                      isPresented = false
+                                  }
+                              }
+                          }
+                          Section("导入他人关卡码") {
+                              TextField("粘贴 MM1:... 关卡码", text: $importCode)
+                              Button("导入并打开") {
+                                  if let level = LevelData.decodeFromShareCode(importCode) {
+                                      controller.selectLevel(level)
+                                      controller.saveCurrentLevel()
+                                      showToast("成功导入关卡「\(level.name)」")
+                                      isPresented = false
+                                  } else {
+                                      showToast("关卡码格式无效")
+                                  }
+                              }
+                              .disabled(importCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                          }
+                      }
+                      .navigationTitle("分享与导入关卡")
+                      .toolbar {
+                          ToolbarItem(placement: .cancellationAction) {
+                              Button("关闭") { isPresented = false }
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > Sources/MarioMakerApp.swift
+          import SwiftUI
+
+          @main
+          struct MarioMakerApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      ContentView()
+                  }
+              }
+          }
+          EOF
+
+      - name: Generate Xcode Project & Build Unsigned IPA
+        run: |
+          xcodegen generate
+          xcodebuild \
+            -project MarioMaker.xcodeproj \
+            -scheme MarioMaker \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/MarioMaker.app Payload/
+          zip -qry MarioMaker-iOS.ipa Payload
+          ls -lh MarioMaker-iOS.ipa
+
+      - name: Publish Unsigned IPA to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ github.event.inputs.version || '1.0.0' }}"
+          TAG="v${VERSION}-b${{ github.run_number }}"
+          gh release create "$TAG" MarioMaker-iOS.ipa \
+            --title "马里奥制造 iOS $TAG" \
+            --notes "原生 SwiftUI + SpriteKit 打造的 iOS 版《马里奥制造》（未签名 IPA），支持 SideStore / AltStore / LiveContainer 直接侧载安装。"
