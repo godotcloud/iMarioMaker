@@ -195,7 +195,8 @@ jobs:
               info:
                 path: Sources/Info.plist
                 properties:
-                  CFBundleDisplayName: "马里奥制造"
+                  CFBundleName: "MarioMaker"
+                  CFBundleDisplayName: "Mario Maker"
                   CFBundleShortVersionString: "1.0.0"
                   CFBundleVersion: "1"
                   UILaunchStoryboardName: LaunchScreen
